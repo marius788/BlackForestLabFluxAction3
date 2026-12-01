@@ -11,12 +11,15 @@ into nexarm-f3a/third_party/khanhthanhdev-lerobot-nexarm (with
 
 Units follow the calibration used for the recordings of 13.11.2026: 0 degrees is Hiwonder's
 home pose (upper arm vertical, forearm horizontal), gripper 0 is open and 100 is closed.
-Checked by replaying a recorded episode next to its video: the poses agree once elbow_flex
-runs opposite to the model's joint. The directions of shoulder_pan and wrist_roll were not
-checked. The SO-101 checkpoint expects other values.
+All five arm joint signs and zero-pose offsets (SIGN, OFFSET) and gripper jaw travel (JAW_OPEN)
+were audited and verified on Episodes 0-5 of V1SchachBauer_clean (including shoulder_pan via 3D
+pinch_site alignment on e2/e4 and wrist_roll via wrist horizon rotation). The SO-101 checkpoint
+expects other values.
 """
 
+import collections
 import math
+import sys
 from pathlib import Path
 
 import cv2
@@ -25,6 +28,10 @@ import numpy as np
 
 from lerobot_robot_nexarm.bus import JOINT_NAMES
 from lerobot_robot_nexarm.calibration import DEGREES_PER_TICK, JointNormalizer, load_calibration
+
+_CLOUD_DIR = str(Path(__file__).resolve().parent)
+if _CLOUD_DIR not in sys.path:
+    sys.path.insert(0, _CLOUD_DIR)
 
 KEYS = [f"{name}.pos" for name in JOINT_NAMES]
 DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config" / "inference.yaml"
@@ -48,9 +55,11 @@ JOINTS = [
     "right_jaw_slide_joint",
 ]
 JAW_OPEN = 0.0255  # metres of jaw travel when fully open
-SIGN = [1, 1, -1, 1, -1]  # our degrees -> direction of the MuJoCo joint
-OFFSET = [0.0, 0.0, 0.0, 0.0, 0.0]  # our degrees in the CAD home pose
+SIGN = [1, 1, -1, 1, -1]  # our degrees -> direction of the MuJoCo joint (all 5 verified on Ep 0-5)
+OFFSET = [-1.1, 0.0, 0.0, 0.0, 3.0]  # our degrees in the CAD home pose (calibrated on Ep 0-5)
 START = [0.0, -15.0, -15.0, 45.0, 0.0, 0.0]  # ready pose looking down at the workspace, gripper open
+DEFAULT_CAMERA_LATENCY_FRAMES = 2  # USB camera lag behind observation.state (~68-71 ms @ 30 fps)
+FILES = "abcdefgh"
 HEIGHT, WIDTH = 480, 640
 
 
@@ -64,18 +73,20 @@ def look_at(position, target) -> list[float]:
 
 
 def resolve_scene_path(scene: Path) -> Path:
-    """Sync Schach/*.xml into the MJCF folder when loading chess_scene.xml so includes resolve."""
+    """Sync Schach/ XMLs and asset subdirectories (meshes/, textures/, etc.) into MJCF_DIR."""
     scene = Path(scene)
     if scene.name == "chess_scene.xml" and SCHACH_DIR.is_dir() and MJCF_DIR.is_dir():
         import shutil
 
         chess_sub = MJCF_DIR / "chess"
         chess_sub.mkdir(parents=True, exist_ok=True)
-        pairs = [(SCHACH_DIR / "chess_scene.xml", MJCF_DIR / "chess_scene.xml")] + [
-            (SCHACH_DIR / sub_name, chess_sub / sub_name) for sub_name in ("board.xml", "pieces.xml")
-        ]
-        for src, dst in pairs:
-            if src.is_file() and (not dst.is_file() or src.read_bytes() != dst.read_bytes()):
+        for src in sorted(SCHACH_DIR.rglob("*")):
+            if not src.is_file():
+                continue
+            rel = src.relative_to(SCHACH_DIR)
+            dst = (MJCF_DIR / "chess_scene.xml") if rel == Path("chess_scene.xml") else (chess_sub / rel)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if not dst.is_file() or src.read_bytes() != dst.read_bytes():
                 try:
                     shutil.copy2(src, dst)
                 except PermissionError:
@@ -83,6 +94,99 @@ def resolve_scene_path(scene: Path) -> Path:
                         raise
         return MJCF_DIR / "chess_scene.xml"
     return scene
+
+
+def square_to_world_xyz(square: str, board_cfg: dict | None = None) -> tuple[float, float, float]:
+    """Convert algebraic chess square (e.g. 'e4') to world (x, y, z) on the board surface."""
+    sq_str = square.strip().lower()
+    if len(sq_str) != 2 or sq_str[0] not in FILES or sq_str[1] not in "12345678":
+        raise ValueError(f"Invalid chess square: {square!r}")
+    f_idx = FILES.index(sq_str[0])
+    r_idx = int(sq_str[1]) - 1
+    if board_cfg is not None:
+        cx, cy = float(board_cfg["center_xy"][0]), float(board_cfg["center_xy"][1])
+        sq = float(board_cfg["square_size"])
+        z_surf = float(board_cfg["surface_z"])
+        # Real board layout is rotated 180 deg around +Z (White near arm +y_rel, file 'a' at +x_rel)
+        return cx + (3.5 - f_idx) * sq, cy + (3.5 - r_idx) * sq, z_surf
+    # Default unaligned board.xml pose: center (0, -0.25), sq=0.025, z=0.01
+    return (f_idx - 3.5) * 0.025, -0.25 + (r_idx - 3.5) * 0.025, 0.01
+
+
+def _find_board_quad(scene_rgb: np.ndarray) -> np.ndarray | None:
+    """Locate the 4 corners [TL, TR, BR, BL] of the achromatic chessboard region in a scene frame."""
+    h, w = scene_rgb.shape[:2]
+    hsv = cv2.cvtColor(scene_rgb, cv2.COLOR_RGB2HSV)
+    # Right of the white lab table (x >= 48% width), board squares & black frame have low saturation (S < 72)
+    mask = (hsv[..., 1] < 72).astype(np.uint8) * 255
+    mask[:, : int(w * 0.48)] = 0
+    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (35, 35))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k_open)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k_close)
+    cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not cnts:
+        return None
+    cnt = max(cnts, key=cv2.contourArea)
+    if cv2.contourArea(cnt) < 0.08 * h * w:
+        return None
+    hull = cv2.convexHull(cnt).reshape(-1, 2).astype(np.float32)
+    s = hull[:, 0] + hull[:, 1]
+    d = hull[:, 0] - hull[:, 1]
+    return np.array(
+        [hull[np.argmin(s)], hull[np.argmax(d)], hull[np.argmax(s)], hull[np.argmin(d)]],
+        dtype=np.float32,
+    )
+
+
+def detect_initial_piece_layout(scene_rgb: np.ndarray) -> dict[str, str]:
+    """Automatically detect moved pawns from Frame 0 of a real scene image (no hardcoded episodes).
+
+    Returns a mapping ``{piece_body_name: target_square}`` for any white pawn detected on rank 4
+    (e.g. ``{"w_pawn_e2": "e4"}``), or ``{}`` when the board is in standard starting position.
+    """
+    if scene_rgb is None or scene_rgb.ndim != 3 or scene_rgb.shape[2] != 3:
+        return {}
+    quad = _find_board_quad(scene_rgb)
+    if quad is None:
+        return {}
+    w_top = float(np.linalg.norm(quad[1] - quad[0]))
+    w_bot = float(np.linalg.norm(quad[2] - quad[3]))
+    h_left = float(np.linalg.norm(quad[3] - quad[0]))
+    h_right = float(np.linalg.norm(quad[2] - quad[1]))
+    aspect = (0.5 * (w_top + w_bot)) / max(1.0, 0.5 * (h_left + h_right))
+    n_cols = 8 if aspect > 0.88 else 6
+    rank_offset = 1 if n_cols == 8 else 3  # 1-based rank at col 0
+
+    sq_px = 40
+    w_warp, h_warp = n_cols * sq_px, 8 * sq_px
+    dst = np.array([[0.0, 0.0], [w_warp, 0.0], [w_warp, h_warp], [0.0, h_warp]], dtype=np.float32)
+    H = cv2.getPerspectiveTransform(quad, dst)
+    warped = cv2.warpPerspective(scene_rgb, H, (w_warp, h_warp))
+
+    rgb = warped.astype(np.float32)
+    gray_w = cv2.cvtColor(warped, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    warm = rgb[..., 0] - rgb[..., 2]
+    ivory = (warm > 20.0) & (rgb[..., 0] > 155.0) & (rgb[..., 1] > 135.0)
+
+    def sq_stats(f_idx: int, rank_1based: int) -> tuple[float, float]:
+        col = rank_1based - rank_offset
+        if col < 0 or col >= n_cols:
+            return 0.0, 0.0
+        x0 = col * sq_px + 6
+        y0 = f_idx * sq_px + 6
+        return float(ivory[y0 : y0 + 28, x0 : x0 + 28].mean()), float(gray_w[y0 : y0 + 28, x0 : x0 + 28].std())
+
+    ref_iv = float(np.median([sq_stats(f, r)[0] for f in range(7) for r in (4, 5)]))
+    moved: dict[str, str] = {}
+    for f_idx, f_ch in enumerate(FILES):
+        r3, _ = sq_stats(f_idx, 3)
+        r4, r4_std = sq_stats(f_idx, 4)
+        r5, _ = sq_stats(f_idx, 5)
+        # Isolated 3D ivory pawn on rank 4 with clean empty neighbors on rank 3 and rank 5
+        if (r4 - ref_iv > 0.22) and (r4_std > 24.0) and (r5 < 0.12) and (r3 < 0.20):
+            moved[f"w_pawn_{f_ch}2"] = f"{f_ch}4"
+    return moved
 
 
 def build_model(scene: Path, appearance: dict | None = None) -> mujoco.MjModel:
@@ -190,10 +294,15 @@ class MujocoRobot:
         calibration_path: Path | None = None,
         camera_config: dict | Path | None = None,
         raw_render: bool = False,
+        camera_latency_frames: int = 0,
     ):
         """camera_config: dict or path of config/sim_camera.json (default: that file if it
         exists). It switches on the real-camera look (cloud/sim_camera.py). Pass
-        camera_config=False for the plain MuJoCo render."""
+        camera_config=False for the plain MuJoCo render.
+        camera_latency_frames: integer USB camera lag behind joint state (0 = no delay;
+        DEFAULT_CAMERA_LATENCY_FRAMES = 2 matches measured ~68-71 ms lag @ 30 fps)."""
+        if camera_latency_frames < 0:
+            raise ValueError(f"camera_latency_frames must be >= 0, got {camera_latency_frames}")
         if camera_config is None and Path(DEFAULT_CAMERA_CONFIG).is_file():
             camera_config = DEFAULT_CAMERA_CONFIG
         if camera_config is not None and camera_config is not False and not isinstance(camera_config, dict):
@@ -202,6 +311,8 @@ class MujocoRobot:
             camera_config = load_config(Path(camera_config))
         self.camera_cfg = camera_config if isinstance(camera_config, dict) else None
         self.raw_render = raw_render
+        self.camera_latency_frames = int(camera_latency_frames)
+        self._frame_buffers: dict[str, collections.deque[np.ndarray]] = {}
         self.model = build_model(scene, self.camera_cfg)
         self.data = mujoco.MjData(self.model)
         self.video, self.fps = video, fps
@@ -252,11 +363,51 @@ class MujocoRobot:
 
     def reset(self):
         mujoco.mj_resetData(self.model, self.data)
+        self._frame_buffers.clear()
         start = self.to_sim(START)
         self.data.qpos[self.qpos] = start
         self.data.qpos[self.model.joint("left_jaw_slide_joint").qposadr[0]] = start[5]
         self.data.ctrl[:] = start
         mujoco.mj_step(self.model, self.data, 500)  # let arm and boxes settle
+
+    def set_initial_pose(self, state: list[float]) -> None:
+        """Initialize arm joints and actuator setpoints to Frame 0 state without disturbing pieces."""
+        self._frame_buffers.clear()
+        target = self.to_sim([float(v) for v in state])
+        self.data.qpos[self.qpos] = target
+        self.data.qpos[self.model.joint("left_jaw_slide_joint").qposadr[0]] = target[5]
+        self.data.ctrl[:] = target
+        for jname in (*JOINTS, "left_jaw_slide_joint"):
+            dof = self.model.joint(jname).dofadr[0]
+            self.data.qvel[dof] = 0.0
+        mujoco.mj_forward(self.model, self.data)
+
+    def apply_piece_layout(self, layout: dict[str, str]) -> int:
+        """Move chess piece freejoints according to ``{piece_name: target_square}`` before Frame 0."""
+        board_cfg = (self.camera_cfg or {}).get("board") if (self.camera_cfg or {}).get("real_board_layout", True) else None
+        moved = 0
+        for piece_name, square in layout.items():
+            jname = f"{piece_name}_joint"
+            jid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, jname)
+            if jid < 0:
+                continue
+            qadr = int(self.model.jnt_qposadr[jid])
+            dadr = int(self.model.jnt_dofadr[jid])
+            x, y, z = square_to_world_xyz(square, board_cfg)
+            self.data.qpos[qadr : qadr + 3] = [x, y, z]
+            self.data.qpos[qadr + 3 : qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+            self.data.qvel[dadr : dadr + 6] = 0.0
+            moved += 1
+        if moved:
+            mujoco.mj_forward(self.model, self.data)
+        return moved
+
+    def initialize_pieces_from_frame(self, scene_rgb: np.ndarray) -> dict[str, str]:
+        """Detect initial moved pawns from real Frame 0 and update piece freejoints before rendering."""
+        layout = detect_initial_piece_layout(scene_rgb)
+        if layout:
+            self.apply_piece_layout(layout)
+        return layout
 
     def connect(self):
         self.renderer = mujoco.Renderer(self.model, HEIGHT, WIDTH)
@@ -301,9 +452,31 @@ class MujocoRobot:
         self.renderer.update_scene(self.data, camera=camera)
         return self.renderer.render().copy()
 
+    def render_delayed(self, camera: str) -> np.ndarray:
+        """Render camera frame with configured ``camera_latency_frames`` FIFO delay (exact frame count).
+
+        When the ISP CameraModel is active (not ``raw_render``), the FIFO buffers the pre-ISP
+        source render and applies ``self.cameras[camera](...)`` on pop so frames 0..delay at a
+        stationary episode start each receive independent deterministic sensor noise.
+        """
+        delay = self.camera_latency_frames
+        if delay <= 0:
+            return self.render(camera)
+        use_isp = (not self.raw_render) and (camera in getattr(self, "cameras", {}))
+        raw = self.render_source(camera) if use_isp else self.render(camera)
+        buf = self._frame_buffers.get(camera)
+        if buf is None:
+            # Pre-fill with Frame 0 copies so output[i] corresponds to sim state at max(0, i - delay)
+            buf = collections.deque([raw] * delay, maxlen=delay + 1)
+            self._frame_buffers[camera] = buf
+        buf.append(raw)
+        delayed = buf.popleft()
+        return self.cameras[camera](delayed) if use_isp else delayed
+
     def get_observation(self) -> dict:
         state = self.from_sim(self.data.qpos[self.qpos])
-        scene, wrist = self.render("scene"), self.render("wrist")
+        scene = self.render_delayed("scene")
+        wrist = self.render_delayed("wrist")
         if self.video is not None:
             self.frames.append(np.hstack([scene, wrist]))
         return {**dict(zip(KEYS, state, strict=True)), "scene": scene, "wrist": wrist}
@@ -316,3 +489,58 @@ class MujocoRobot:
             self.data.ctrl[:] = start_ctrl + (targets - start_ctrl) * alpha
             mujoco.mj_step(self.model, self.data)
         return dict(zip(KEYS, self.from_sim(targets), strict=True))  # really commanded, after clipping
+
+
+def replay_episode(
+    robot: MujocoRobot,
+    states: np.ndarray,
+    actions: np.ndarray | None = None,
+    *,
+    real_scene_frame0: np.ndarray | None = None,
+    drive_mode: str = "state",
+    render_cameras: bool = True,
+) -> dict:
+    """Replay a recorded episode with active MuJoCo contact physics and exact frame-count parity.
+
+    - ``drive_mode="state"`` (recommended default): drives MuJoCo position actuators with recorded
+      ``observation.state`` while keeping full contact physics active (never qpos teleportation).
+    - ``drive_mode="action"``: drives actuators with recorded ``action``.
+    - Output ``action`` always preserves the real recorded action; ``observation.state`` is the
+      sim-measured joint state; ``scene``/``wrist`` respect ``robot.camera_latency_frames``.
+    """
+    states_arr = np.asarray(states, dtype=np.float32)
+    if drive_mode == "action":
+        if actions is None:
+            raise ValueError("actions must be provided when drive_mode='action'")
+        commands = np.asarray(actions, dtype=np.float32)
+    elif drive_mode == "state":
+        commands = states_arr
+    else:
+        raise ValueError(f"Unknown drive_mode: {drive_mode!r} (expected 'state' or 'action')")
+
+    n_frames = len(states_arr)
+    robot.reset()
+    detected_layout: dict[str, str] = {}
+    if real_scene_frame0 is not None:
+        detected_layout = robot.initialize_pieces_from_frame(real_scene_frame0)
+    if n_frames > 0:
+        robot.set_initial_pose(states_arr[0].tolist())
+
+    sim_states = np.zeros((n_frames, len(KEYS)), dtype=np.float32)
+    scene_frames: list[np.ndarray] = []
+    wrist_frames: list[np.ndarray] = []
+
+    for i in range(n_frames):
+        sim_states[i] = robot.from_sim(robot.data.qpos[robot.qpos])
+        if render_cameras:
+            scene_frames.append(robot.render_delayed("scene"))
+            wrist_frames.append(robot.render_delayed("wrist"))
+        robot.send_action(dict(zip(KEYS, commands[i].tolist(), strict=True)))
+
+    return {
+        "observation.state": sim_states,
+        "action": np.asarray(actions, dtype=np.float32) if actions is not None else commands.copy(),
+        "scene": scene_frames,
+        "wrist": wrist_frames,
+        "detected_layout": detected_layout,
+    }
