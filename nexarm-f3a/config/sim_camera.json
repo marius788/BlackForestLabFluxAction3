@@ -6,11 +6,11 @@
     "square_size": 0.0355
   },
   "scene": {
-    "pos": [-0.0432, -0.28, 0.308],
-    "xyaxes": [0.13148, -0.85414, -0.50315, 0.95451, -0.02795, 0.29687],
-    "fisheye_hfov_deg": 131.5,
-    "distortion_k1": -0.015,
-    "principal_point": [320.0, 240.0],
+    "pos": [-0.11028, -0.35935, 0.3398],
+    "xyaxes": [0.164641, -0.870501, -0.463813, 0.914169, -0.041909, 0.403161],
+    "fisheye_hfov_deg": 96.0,
+    "distortion_k1": -0.04172,
+    "principal_point": [361.2, 264.27],
     "render_scale": 2.0,
     "blur_sigma": 0.0,
     "sharpen": 0.9,
@@ -27,11 +27,11 @@
     "bayer_scale": [1.12, 0.88, 1.15]
   },
   "wrist": {
-    "pos": [0.53937, -0.2065, 0.3785],
-    "xyaxes": [-1.0, 0.0, 0.0, 0.0, -0.585, 0.811],
-    "fisheye_hfov_deg": 116.0,
-    "distortion_k1": 0.08,
-    "principal_point": [320.0, 240.0],
+    "pos": [0.54351, -0.193, 0.37812],
+    "xyaxes": [-0.999848, -0.002023, 0.017315, 0.015964, -0.505204, 0.862852],
+    "fisheye_hfov_deg": 73.98,
+    "distortion_k1": 0.09629,
+    "principal_point": [313.48, 318.48],
     "render_scale": 2.0,
     "blur_sigma": 0.38,
     "sharpen": 0.0,
