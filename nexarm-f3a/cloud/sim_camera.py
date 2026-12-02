@@ -55,12 +55,20 @@ DEFAULTS: dict = {
         "render_scale": 2.0,
         "blur_sigma": 0.55,
         "sharpen": 0.15,
+        "sharpen_bands": [],
+        "sharpen_coring": 0.0,
         "vignette": [0.04, 0.03],
+        "radial_gain": None,
         "ccm": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         "ccm_bias": [0.0, 0.0, 0.0],
         "lut": None,
+        "saturation_scale": 1.0,
         "noise_sigma": 2.2,
         "noise_chroma": 0.9,
+        "noise_chroma_sigma": 1.2,
+        "noise_bayer_weight": 0.35,
+        "noise_luma_corr_sigma": 0.0,
+        "noise_luma_corr_weight": 0.0,
         "bayer_scale": [1.12, 0.88, 1.15],
     },
     "wrist": {
@@ -72,12 +80,20 @@ DEFAULTS: dict = {
         "render_scale": 2.0,
         "blur_sigma": 0.38,
         "sharpen": 0.0,
+        "sharpen_bands": [],
+        "sharpen_coring": 0.0,
         "vignette": [0.20, 0.14],
+        "radial_gain": None,
         "ccm": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         "ccm_bias": [0.0, 0.0, 0.0],
         "lut": None,
+        "saturation_scale": 1.0,
         "noise_sigma": 2.2,
         "noise_chroma": 0.85,
+        "noise_chroma_sigma": 1.2,
+        "noise_bayer_weight": 0.35,
+        "noise_luma_corr_sigma": 0.0,
+        "noise_luma_corr_weight": 0.0,
         "bayer_scale": [1.18, 0.86, 1.12],
     },
     "materials": {
@@ -169,12 +185,28 @@ class CameraModel:
 
         rn = r_px / math.hypot(WIDTH / 2.0, HEIGHT / 2.0)
         v1, v2 = params.get("vignette", [0.1, 0.1])
-        self.vignette = np.clip(1.0 - v1 * rn**2 - v2 * rn**4, 0.15, 1.0)[..., None].astype(np.float32)
+        vig = np.clip(1.0 - v1 * rn**2 - v2 * rn**4, 0.15, 1.0).astype(np.float32)
+
+        radial_gain = params.get("radial_gain")
+        if radial_gain is not None and len(radial_gain) >= 2:
+            gains = np.asarray(radial_gain, dtype=np.float32).ravel()
+            k_bins = len(gains)
+            centers = (np.arange(k_bins, dtype=np.float32) + 0.5) / float(k_bins)
+            rad_ell = np.sqrt(
+                ((yy - HEIGHT / 2.0) / (HEIGHT / 2.0)) ** 2
+                + ((xx - WIDTH / 2.0) / (WIDTH / 2.0)) ** 2
+            ) / math.sqrt(2.0)
+            rg_map = np.interp(rad_ell, centers, gains).astype(np.float32)
+            vig = np.clip(vig * rg_map, 0.15, 3.0)
+
+        self.vignette = vig[..., None].astype(np.float32)
 
         self.ccm = np.asarray(params.get("ccm", np.eye(3)), np.float32)
         self.ccm_bias = np.asarray(params.get("ccm_bias", [0.0, 0.0, 0.0]), np.float32)
         lut = params.get("lut")
         self.lut = None if lut is None else np.asarray(lut, np.float32)
+        self.saturation_scale = float(params.get("saturation_scale", 1.0))
+        self._luma_w = np.array([[0.299], [0.587], [0.114]], dtype=np.float32)
         self.bayer = np.asarray(params.get("bayer_scale", [1.12, 0.88, 1.14]), np.float32)
 
     def geometry(self, src: np.ndarray) -> np.ndarray:
@@ -188,9 +220,24 @@ class CameraModel:
         if s > 0:
             f = cv2.GaussianBlur(f, (0, 0), s)
         sharp = float(self.p.get("sharpen", 0.0))
-        if sharp > 0:
+        if sharp != 0.0:
             fine = cv2.GaussianBlur(f, (0, 0), 1.15)
             f = f + sharp * (f - fine)
+        bands = self.p.get("sharpen_bands")
+        if bands:
+            base = f
+            coring = float(self.p.get("sharpen_coring", 0.0))
+            delta = np.zeros_like(base)
+            for band_sigma, band_gain in bands:
+                bs = float(band_sigma)
+                bg = float(band_gain)
+                if bs > 0.0 and bg != 0.0:
+                    blurred = cv2.GaussianBlur(base, (0, 0), bs)
+                    diff = base - blurred
+                    if coring > 0.0:
+                        diff = np.sign(diff) * np.maximum(np.abs(diff) - coring, 0.0)
+                    delta += bg * diff
+            f = base + delta
         return np.clip(f, 0.0, 255.0)
 
     def colour(self, f: np.ndarray) -> np.ndarray:
@@ -205,19 +252,36 @@ class CameraModel:
             for c in range(3):
                 out[..., c] = self.lut[c][lo[..., c]] * (1.0 - w[..., c]) + self.lut[c][hi[..., c]] * w[..., c]
             f = out
+        if abs(self.saturation_scale - 1.0) > 1e-4:
+            luma = f @ self._luma_w
+            f = luma + self.saturation_scale * (f - luma)
         return np.clip(f, 0.0, 255.0)
 
     def sensor(self, f: np.ndarray) -> np.ndarray:
         sigma = float(self.p.get("noise_sigma", 0.0))
         chroma = float(self.p.get("noise_chroma", 0.0))
-        if sigma > 0 or chroma > 0:
+        corr_w = float(self.p.get("noise_luma_corr_weight", 0.0))
+        corr_s = float(self.p.get("noise_luma_corr_sigma", 0.0))
+        if sigma > 0 or chroma > 0 or (corr_w > 0 and corr_s > 0):
             level = np.clip(f.mean(-1, keepdims=True) / 255.0, 0.0, 1.0)
-            shot = sigma * np.sqrt(0.30 + 0.70 * level)
-            n_luma = self.rng.standard_normal(f.shape[:2] + (1,)).astype(np.float32) * shot
-            n_bayer = self.rng.standard_normal(f.shape).astype(np.float32) * (0.35 * sigma * self.bayer)
-            n_chroma = self.rng.standard_normal(f.shape).astype(np.float32) * chroma
-            n_chroma = cv2.GaussianBlur(n_chroma, (0, 0), 1.2) * 2.1
-            f = f + n_luma + n_bayer + n_chroma
+            shot_profile = np.sqrt(0.30 + 0.70 * level)
+            if sigma > 0:
+                shot = sigma * shot_profile
+                bayer_w = float(self.p.get("noise_bayer_weight", 0.35))
+                n_luma = self.rng.standard_normal(f.shape[:2] + (1,)).astype(np.float32) * shot
+                n_bayer = self.rng.standard_normal(f.shape).astype(np.float32) * (bayer_w * sigma * self.bayer)
+                f = f + n_luma + n_bayer
+            if chroma > 0:
+                chroma_s = float(self.p.get("noise_chroma_sigma", 1.2))
+                n_chroma = self.rng.standard_normal(f.shape).astype(np.float32) * chroma
+                if chroma_s > 0:
+                    n_chroma = cv2.GaussianBlur(n_chroma, (0, 0), chroma_s) * (2.1 * (chroma_s / 1.2))
+                f = f + n_chroma
+            if corr_w > 0 and corr_s > 0:
+                n_corr = self.rng.standard_normal(f.shape[:2]).astype(np.float32)
+                n_corr = cv2.GaussianBlur(n_corr, (0, 0), corr_s)
+                gain = float(2.0 * math.sqrt(math.pi) * corr_s)
+                f = f + n_corr[..., None] * (corr_w * gain * shot_profile)
         return np.clip(np.round(f), 0, 255).astype(np.uint8)
 
     def __call__(self, src: np.ndarray) -> np.ndarray:
@@ -246,11 +310,19 @@ def codec_roundtrip(frames: list[np.ndarray], fps: int = 30, crf: int = 30) -> l
 
 
 def fit_ccm_and_lut(
-    sim_frames: list[np.ndarray], real_frames: list[np.ndarray], ridge: float = 0.25
+    sim_frames: list[np.ndarray],
+    real_frames: list[np.ndarray],
+    ridge: float = 0.25,
+    smooth_sigma: float = 3.5,
+    ramp_blend: float = 0.0,
 ) -> tuple[list[list[float]], list[float], list[list[float]]]:
     """Fit a pure diagonal white-balance matrix (zero off-diagonal channel crosstalk so neutral
     pieces/squares never get colour fringes) + smooth monotone 256-entry tone curve per channel."""
-    pct = np.concatenate([[0.2, 1.0, 3.0], np.arange(5, 96, 2.5), [97.0, 99.0, 99.8]])
+    pct = np.array([
+        0.1, 0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 16.0, 20.0, 25.0, 30.0, 35.0,
+        40.0, 45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 85.0, 90.0, 93.0,
+        95.0, 97.0, 98.5, 99.5, 99.9,
+    ])
     s_flat = np.stack(sim_frames).reshape(-1, 3).astype(np.float32)
     r_flat = np.stack(real_frames).reshape(-1, 3).astype(np.float32)
 
@@ -269,14 +341,44 @@ def fit_ccm_and_lut(
         qr = np.percentile(r_flat[:, c], pct)
         qs = np.maximum.accumulate(qs + np.arange(len(qs)) * 1e-3)
         q_curve = np.interp(x_grid, qs, qr)
-        # Blend with a smooth affine/gamma ramp across sparse midtones so close-up shadows never posterize
-        lo_r, hi_r = float(qr[1]), float(qr[-2])
-        smooth_ramp = lo_r + (hi_r - lo_r) * ((x_grid / 255.0) ** 0.95)
-        curve = 0.72 * q_curve + 0.28 * smooth_ramp
-        curve = cv2.GaussianBlur(curve.reshape(1, -1).astype(np.float32), (0, 0), 9.0).ravel()
-        curve = np.maximum.accumulate(np.clip(curve, float(qr[0]), float(qr[-1])))
+        if ramp_blend > 0.0:
+            lo_r, hi_r = float(qr[2]), float(qr[-3])
+            smooth_ramp = lo_r + (hi_r - lo_r) * ((x_grid / 255.0) ** 0.95)
+            curve = (1.0 - ramp_blend) * q_curve + ramp_blend * smooth_ramp
+        else:
+            curve = q_curve
+        if smooth_sigma > 0.0:
+            curve = cv2.GaussianBlur(curve.reshape(1, -1).astype(np.float32), (0, 0), smooth_sigma).ravel()
+        curve = np.maximum.accumulate(np.clip(curve, 0.0, 255.0))
         lut.append(curve.round(2).tolist())
     return ccm, bias, lut
+
+
+def refine_lut_residual(
+    lut: list[list[float]],
+    sim_stats: dict,
+    real_stats: dict,
+    damping: float = 0.80,
+) -> list[list[float]]:
+    """Apply a smooth post-AV1 residual tone-curve correction matching percentiles + white_ref_rgb."""
+    pct_keys = ("1", "5", "25", "50", "75", "95", "99")
+    new_lut = []
+    for c in range(3):
+        xs = [float(sim_stats["percentiles_rgb"][k][c]) for k in pct_keys]
+        ys = [float(real_stats["percentiles_rgb"][k][c]) - float(sim_stats["percentiles_rgb"][k][c]) for k in pct_keys]
+        if sim_stats.get("white_ref_rgb") and real_stats.get("white_ref_rgb"):
+            xs.append(float(sim_stats["white_ref_rgb"][c]))
+            ys.append(float(real_stats["white_ref_rgb"][c]) - float(sim_stats["white_ref_rgb"][c]))
+        order = np.argsort(xs)
+        xs_s = np.maximum.accumulate(np.array([xs[i] for i in order], dtype=np.float32) + np.arange(len(xs)) * 1e-2)
+        ys_s = np.array([ys[i] for i in order], dtype=np.float32)
+        cur = np.array(lut[c], dtype=np.float32)
+        delta = np.interp(cur, xs_s, ys_s)
+        delta = cv2.GaussianBlur(delta.reshape(1, -1).astype(np.float32), (0, 0), 4.0).ravel()
+        mean_err = float(real_stats["mean_rgb"][c]) - float(sim_stats["mean_rgb"][c])
+        updated = np.maximum.accumulate(np.clip(cur + damping * (delta + 0.35 * mean_err), 0.0, 255.0))
+        new_lut.append(updated.round(2).tolist())
+    return new_lut
 
 
 def _replay_raw(dataset: Path, episode: int, scene: Path, cfg: dict, every: int):
