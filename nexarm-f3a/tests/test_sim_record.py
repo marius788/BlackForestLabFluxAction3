@@ -21,12 +21,11 @@ CHESS_SCENE = NEXARM_F3A.parent / "Schach" / "chess_scene.xml"
 
 
 def _load_sim_record():
-    spec = importlib.util.spec_from_file_location("f3a_cloud_sim_record", CLOUD_DIR / "sim_record.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    if str(CLOUD_DIR) not in sys.path:
+        sys.path.insert(0, str(CLOUD_DIR))
+    import sim_record as mod
+
+    return mod
 
 
 sim_record = _load_sim_record()
@@ -52,6 +51,17 @@ def test_build_output_path_requires_sim_in_name(tmp_path):
 
     with pytest.raises(ValueError, match="must contain 'sim'"):
         sim_record.build_output_path(tmp_path, explicit_out=tmp_path / "V1SchachBauer_clean")
+
+
+def test_resolve_default_out_dir(tmp_path, monkeypatch):
+    fake_home = tmp_path / "lerobot_home"
+    (fake_home / "local").mkdir(parents=True)
+    monkeypatch.setenv("HF_LEROBOT_HOME", str(fake_home))
+    assert sim_record.resolve_default_out_dir() == fake_home / "local"
+
+    monkeypatch.delenv("HF_LEROBOT_HOME", raising=False)
+    monkeypatch.setattr(sim_record, "GDRIVE_OUT_DIR", tmp_path / "nonexistent_gdrive")
+    assert sim_record.resolve_default_out_dir() == sim_record.REPO_ROOT.parent / "local"
 
 
 def test_build_rgb_encoder_config_matches_reference():
@@ -87,6 +97,7 @@ def test_sim_record_end_to_end_export_and_parity(tmp_path):
         config_path=NEXARM_F3A / "config" / "inference.yaml",
         encoder_threads=1,
         streaming_encoding=True,
+        workers=1,
         max_frames=6,
     )
 
@@ -178,3 +189,52 @@ def test_sim_record_end_to_end_export_and_parity(tmp_path):
         if hasattr(rv, "shape"):
             assert sv.shape == rv.shape, f"shape mismatch on {k}: {sv.shape} vs {rv.shape}"
             assert sv.dtype == rv.dtype, f"dtype mismatch on {k}: {sv.dtype} vs {rv.dtype}"
+
+
+def test_sim_record_parallel_workers_determinism(tmp_path):
+    """Confirm --workers 1 vs --workers 2 produces bit-identical states, actions, timestamps, and decoded frames."""
+    pytest.importorskip("mujoco")
+    if not (REF_DATASET / "meta" / "info.json").is_file():
+        pytest.skip("Reference dataset V1SchachBauer_clean not present")
+    if not CHESS_SCENE.is_file():
+        pytest.skip("Schach/chess_scene.xml not present")
+
+    import av
+
+    common = dict(
+        source=REF_DATASET,
+        episodes=[0, 4],
+        seed=42,
+        scene=CHESS_SCENE,
+        camera_config=NEXARM_F3A / "config" / "sim_camera.json",
+        config_path=NEXARM_F3A / "config" / "inference.yaml",
+        encoder_threads=1,
+        streaming_encoding=False,
+        max_frames=4,
+    )
+    out1, prov1 = sim_record.replay_and_export(explicit_out=tmp_path / "V1SchachBauer_sim_w1", workers=1, **common)
+    out2, prov2 = sim_record.replay_and_export(explicit_out=tmp_path / "V1SchachBauer_sim_w2", workers=2, **common)
+
+    assert json.loads(prov1.read_text(encoding="utf-8"))["workers"] == 1
+    assert json.loads(prov2.read_text(encoding="utf-8"))["workers"] == 2
+    assert not (out2 / "_sim_shards_tmp").exists()
+
+    df1 = pq.read_table(out1 / "data" / "chunk-000" / "file-000.parquet").to_pandas()
+    df2 = pq.read_table(out2 / "data" / "chunk-000" / "file-000.parquet").to_pandas()
+    np.testing.assert_array_equal(df1["timestamp"].to_numpy(), df2["timestamp"].to_numpy())
+    np.testing.assert_array_equal(np.stack(df1["action"].to_numpy()), np.stack(df2["action"].to_numpy()))
+    np.testing.assert_array_equal(
+        np.stack(df1["observation.state"].to_numpy()),
+        np.stack(df2["observation.state"].to_numpy()),
+    )
+
+    for cam in ("scene", "wrist"):
+        p1 = out1 / "videos" / f"observation.images.{cam}" / "chunk-000" / "file-000.mp4"
+        p2 = out2 / "videos" / f"observation.images.{cam}" / "chunk-000" / "file-000.mp4"
+        with av.open(str(p1)) as c1, av.open(str(p2)) as c2:
+            f1 = [fr.to_ndarray(format="rgb24") for fr in c1.decode(c1.streams.video[0])]
+            f2 = [fr.to_ndarray(format="rgb24") for fr in c2.decode(c2.streams.video[0])]
+        assert len(f1) == len(f2) == 8
+        for a, b in zip(f1, f2, strict=True):
+            np.testing.assert_array_equal(a, b)
+

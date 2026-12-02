@@ -17,13 +17,17 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import copy
 import datetime as dt
 import hashlib
 import json
 import os
+import shutil
+import struct
 import subprocess
 import sys
+import zlib
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -55,9 +59,28 @@ from sim import (  # noqa: E402
 )
 
 DEFAULT_SOURCE = REPO_ROOT.parent / "local" / "V1SchachBauer_clean"
-DEFAULT_OUT_DIR = REPO_ROOT.parent / "local"
+GDRIVE_OUT_DIR = Path(r"H:\Meine Ablage\02_ARBEIT_&_PROJEKTE\FluxAction\lerobot\local")
 DEFAULT_SCENE = SCHACH_DIR / "chess_scene.xml"
 DEFAULT_NAME_PREFIX = "V1SchachBauer_sim"
+
+
+def resolve_default_out_dir() -> Path:
+    """Prefer $HF_LEROBOT_HOME/local or Google Drive local dir when accessible, else ../local."""
+    candidates: list[Path] = []
+    env_home = os.environ.get("HF_LEROBOT_HOME")
+    if env_home:
+        candidates.append(Path(env_home) / "local")
+    candidates.append(GDRIVE_OUT_DIR)
+    for cand in candidates:
+        try:
+            if cand.is_dir():
+                return cand
+        except OSError:
+            continue
+    return REPO_ROOT.parent / "local"
+
+
+DEFAULT_OUT_DIR = resolve_default_out_dir()
 
 # Features created automatically by LeRobotDatasetMetadata.create via DEFAULT_FEATURES.
 AUTO_FEATURE_KEYS = frozenset({"timestamp", "frame_index", "episode_index", "index", "task_index"})
@@ -308,6 +331,122 @@ def _resolve_camera_latency(latency_frames: int | None) -> int:
     return max(0, int(getattr(sim_module, "DEFAULT_CAMERA_LATENCY_FRAMES", 2)))
 
 
+def _render_episode_worker(
+    *,
+    ep_idx: int,
+    source_str: str,
+    shard_dir_str: str,
+    scene_str: str,
+    camera_config_str: str | None,
+    config_path_str: str | None,
+    raw_render: bool,
+    fps: int,
+    seed: int,
+    drive_mode: str,
+    latency: int,
+    max_frames: int | None,
+) -> dict[str, Any]:
+    """Worker process entry point: render one episode to a disk shard with low RAM usage."""
+    source = Path(source_str)
+    shard_dir = Path(shard_dir_str)
+    shard_dir.mkdir(parents=True, exist_ok=True)
+
+    ref_info, episodes_df, task_map = load_reference_metadata(source)
+    ep_row = episodes_df[episodes_df["episode_index"] == ep_idx].iloc[0]
+    ep_df = load_episode_dataframe(source, ep_row, ref_info)
+    if max_frames is not None:
+        ep_df = ep_df.iloc[:max_frames].reset_index(drop=True)
+
+    n_frames = len(ep_df)
+    actions = np.stack(ep_df["action"].to_numpy()).astype(np.float32)
+    real_states = np.stack(ep_df["observation.state"].to_numpy()).astype(np.float32)
+    task_indices = ep_df["task_index"].to_numpy(dtype=np.int64)
+    tasks = [task_map.get(int(ti), str(ep_row["tasks"][0])) for ti in task_indices]
+    commands = real_states if drive_mode == "state" else actions
+
+    cam_cfg_arg: Path | bool | None = False if raw_render else (Path(camera_config_str) if camera_config_str else None)
+    robot = MujocoRobot(
+        scene=Path(scene_str),
+        video=None,
+        fps=float(fps),
+        config_path=Path(config_path_str) if config_path_str else None,
+        camera_config=cam_cfg_arg,
+        raw_render=False,
+        camera_latency_frames=latency,
+    )
+
+    sim_states = np.zeros((n_frames, len(KEYS)), dtype=np.float32)
+    scene_path = shard_dir / "scene.zbin"
+    wrist_path = shard_dir / "wrist.zbin"
+
+    robot.connect()
+    try:
+        _seed_robot_cameras(robot, seed=seed, episode_index=ep_idx)
+        real_scene_f0 = _read_episode_scene_frame0(source, ep_row, ref_info)
+        detected_layout = _apply_initial_episode_state(
+            robot, ep_idx, real_states[0], real_scene_frame0=real_scene_f0
+        )
+
+        render_fn = robot.render_delayed if hasattr(robot, "render_delayed") else robot.render
+        with scene_path.open("wb") as sf, wrist_path.open("wb") as wf:
+            for i in range(n_frames):
+                sim_states[i] = np.asarray(robot.from_sim(robot.data.qpos[robot.qpos]), dtype=np.float32)
+                out_scene = np.ascontiguousarray(render_fn("scene"), dtype=np.uint8)
+                out_wrist = np.ascontiguousarray(render_fn("wrist"), dtype=np.uint8)
+                sz = zlib.compress(out_scene.tobytes(), level=1)
+                wz = zlib.compress(out_wrist.tobytes(), level=1)
+                sf.write(struct.pack("<I", len(sz)))
+                sf.write(sz)
+                wf.write(struct.pack("<I", len(wz)))
+                wf.write(wz)
+                robot.send_action(dict(zip(KEYS, commands[i].tolist(), strict=True)))
+                if (i + 1) % 50 == 0 or (i + 1) == n_frames:
+                    print(f"  [worker] episode {ep_idx}: {i + 1}/{n_frames} frames", flush=True)
+    finally:
+        robot.disconnect()
+
+    np.save(shard_dir / "sim_states.npy", sim_states)
+    np.save(shard_dir / "actions.npy", actions)
+    meta = {
+        "ep_idx": int(ep_idx),
+        "n_frames": int(n_frames),
+        "frame_shape": [480, 640, 3],
+        "tasks": tasks,
+        "detected_layout": detected_layout,
+    }
+    (shard_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    return meta
+
+
+def _ingest_episode_shard(dataset: LeRobotDataset, shard_dir: Path) -> tuple[int, dict[str, str]]:
+    """Stream one zlib-compressed episode shard from disk into LeRobotDataset and save_episode."""
+    meta = json.loads((shard_dir / "meta.json").read_text(encoding="utf-8"))
+    n_frames = int(meta["n_frames"])
+    h, w, c = (int(x) for x in meta["frame_shape"])
+    tasks: list[str] = meta["tasks"]
+    sim_states = np.load(shard_dir / "sim_states.npy")
+    actions = np.load(shard_dir / "actions.npy")
+
+    with (shard_dir / "scene.zbin").open("rb") as sf, (shard_dir / "wrist.zbin").open("rb") as wf:
+        for i in range(n_frames):
+            s_len = struct.unpack("<I", sf.read(4))[0]
+            w_len = struct.unpack("<I", wf.read(4))[0]
+            scene_img = np.frombuffer(zlib.decompress(sf.read(s_len)), dtype=np.uint8).reshape((h, w, c)).copy()
+            wrist_img = np.frombuffer(zlib.decompress(wf.read(w_len)), dtype=np.uint8).reshape((h, w, c)).copy()
+            dataset.add_frame(
+                {
+                    "action": actions[i],
+                    "observation.state": sim_states[i],
+                    "observation.images.scene": scene_img,
+                    "observation.images.wrist": wrist_img,
+                    "task": tasks[i],
+                }
+            )
+    dataset.save_episode()
+    print(f"Saved episode {meta['ep_idx']} ({n_frames} frames)", flush=True)
+    return n_frames, dict(meta["detected_layout"])
+
+
 def replay_and_export(
     source: Path,
     out_dir: Path = DEFAULT_OUT_DIR,
@@ -321,9 +460,10 @@ def replay_and_export(
     raw_render: bool = False,
     drive: str = "auto",
     camera_latency_frames: int | None = None,
-    encoder_threads: int = 1,
+    encoder_threads: int = 2,
     streaming_encoding: bool = True,
     encoder_queue_maxsize: int = 4,
+    workers: int = 2,
     max_frames: int | None = None,
     command: list[str] | None = None,
 ) -> tuple[Path, Path]:
@@ -347,6 +487,10 @@ def replay_and_export(
     rgb_encoder = build_rgb_encoder_config(ref_info)
     drive_mode = _resolve_drive_mode(drive)
     latency = _resolve_camera_latency(camera_latency_frames)
+    effective_workers = 1 if (workers <= 1 or len(selected_eps) <= 1) else min(int(workers), len(selected_eps))
+
+    # Pre-sync chess XML assets once before spawning parallel workers to avoid copy races.
+    resolved_scene = sim_module.resolve_scene_path(Path(scene))
 
     dataset = LeRobotDataset.create(
         repo_id=f"local/{target_dir.name}",
@@ -363,65 +507,109 @@ def replay_and_export(
         data_files_size_in_mb=ref_info.get("data_files_size_in_mb"),
     )
 
-    cam_cfg_arg: Path | bool | None = False if raw_render else camera_config
-    robot = MujocoRobot(
-        scene=Path(scene),
-        video=None,
-        fps=float(fps),
-        config_path=config_path,
-        camera_config=cam_cfg_arg,
-        raw_render=False,
-        camera_latency_frames=latency,
-    )
-
     total_frames = 0
     detected_layouts: dict[str, dict[str, str]] = {}
-    robot.connect()
-    try:
-        for ep_idx in selected_eps:
-            ep_row = episodes_df[episodes_df["episode_index"] == ep_idx].iloc[0]
-            ep_df = load_episode_dataframe(source, ep_row, ref_info)
-            if max_frames is not None:
-                ep_df = ep_df.iloc[:max_frames].reset_index(drop=True)
 
-            actions = np.stack(ep_df["action"].to_numpy()).astype(np.float32)
-            real_states = np.stack(ep_df["observation.state"].to_numpy()).astype(np.float32)
-            task_indices = ep_df["task_index"].to_numpy(dtype=np.int64)
-            commands = real_states if drive_mode == "state" else actions
+    if effective_workers > 1:
+        shard_root = target_dir / "_sim_shards_tmp"
+        shard_root.mkdir(parents=True, exist_ok=True)
+        try:
+            with concurrent.futures.ProcessPoolExecutor(max_workers=effective_workers) as pool:
+                pending_iter = iter(selected_eps)
+                futures: dict[int, concurrent.futures.Future] = {}
 
-            _seed_robot_cameras(robot, seed=seed, episode_index=ep_idx)
-            real_scene_f0 = _read_episode_scene_frame0(source, ep_row, ref_info)
-            detected_layouts[str(ep_idx)] = _apply_initial_episode_state(
-                robot, ep_idx, real_states[0], real_scene_frame0=real_scene_f0
-            )
+                def _submit_next() -> None:
+                    try:
+                        ep_idx = next(pending_iter)
+                    except StopIteration:
+                        return
+                    futures[ep_idx] = pool.submit(
+                        _render_episode_worker,
+                        ep_idx=ep_idx,
+                        source_str=str(source),
+                        shard_dir_str=str(shard_root / f"ep_{ep_idx:03d}"),
+                        scene_str=str(resolved_scene),
+                        camera_config_str=str(Path(camera_config).resolve()) if camera_config else None,
+                        config_path_str=str(Path(config_path).resolve()) if config_path else None,
+                        raw_render=raw_render,
+                        fps=fps,
+                        seed=seed,
+                        drive_mode=drive_mode,
+                        latency=latency,
+                        max_frames=max_frames,
+                    )
 
-            render_fn = robot.render_delayed if hasattr(robot, "render_delayed") else robot.render
-            for i in range(len(ep_df)):
-                sim_state = np.asarray(robot.from_sim(robot.data.qpos[robot.qpos]), dtype=np.float32)
-                out_scene = np.ascontiguousarray(render_fn("scene"), dtype=np.uint8)
-                out_wrist = np.ascontiguousarray(render_fn("wrist"), dtype=np.uint8)
+                for _ in range(effective_workers):
+                    _submit_next()
 
-                task_text = task_map.get(int(task_indices[i]), str(ep_row["tasks"][0]))
-                dataset.add_frame(
-                    {
-                        "action": actions[i],
-                        "observation.state": sim_state,
-                        "observation.images.scene": out_scene,
-                        "observation.images.wrist": out_wrist,
-                        "task": task_text,
-                    }
+                for ep_idx in selected_eps:
+                    futures[ep_idx].result()
+                    shard_dir = shard_root / f"ep_{ep_idx:03d}"
+                    n_ep_frames, layout = _ingest_episode_shard(dataset, shard_dir)
+                    total_frames += n_ep_frames
+                    detected_layouts[str(ep_idx)] = layout
+                    shutil.rmtree(shard_dir, ignore_errors=True)
+                    _submit_next()
+        finally:
+            shutil.rmtree(shard_root, ignore_errors=True)
+            dataset.finalize()
+    else:
+        cam_cfg_arg: Path | bool | None = False if raw_render else camera_config
+        robot = MujocoRobot(
+            scene=resolved_scene,
+            video=None,
+            fps=float(fps),
+            config_path=config_path,
+            camera_config=cam_cfg_arg,
+            raw_render=False,
+            camera_latency_frames=latency,
+        )
+        robot.connect()
+        try:
+            for ep_idx in selected_eps:
+                ep_row = episodes_df[episodes_df["episode_index"] == ep_idx].iloc[0]
+                ep_df = load_episode_dataframe(source, ep_row, ref_info)
+                if max_frames is not None:
+                    ep_df = ep_df.iloc[:max_frames].reset_index(drop=True)
+
+                actions = np.stack(ep_df["action"].to_numpy()).astype(np.float32)
+                real_states = np.stack(ep_df["observation.state"].to_numpy()).astype(np.float32)
+                task_indices = ep_df["task_index"].to_numpy(dtype=np.int64)
+                commands = real_states if drive_mode == "state" else actions
+
+                _seed_robot_cameras(robot, seed=seed, episode_index=ep_idx)
+                real_scene_f0 = _read_episode_scene_frame0(source, ep_row, ref_info)
+                detected_layouts[str(ep_idx)] = _apply_initial_episode_state(
+                    robot, ep_idx, real_states[0], real_scene_frame0=real_scene_f0
                 )
 
-                robot.send_action(dict(zip(KEYS, commands[i].tolist(), strict=True)))
-                total_frames += 1
-                if (i + 1) % 50 == 0 or (i + 1) == len(ep_df):
-                    print(f"  episode {ep_idx}: {i + 1}/{len(ep_df)} frames", flush=True)
+                render_fn = robot.render_delayed if hasattr(robot, "render_delayed") else robot.render
+                for i in range(len(ep_df)):
+                    sim_state = np.asarray(robot.from_sim(robot.data.qpos[robot.qpos]), dtype=np.float32)
+                    out_scene = np.ascontiguousarray(render_fn("scene"), dtype=np.uint8)
+                    out_wrist = np.ascontiguousarray(render_fn("wrist"), dtype=np.uint8)
 
-            dataset.save_episode()
-            print(f"Saved episode {ep_idx} ({len(ep_df)} frames)", flush=True)
-    finally:
-        robot.disconnect()
-        dataset.finalize()
+                    task_text = task_map.get(int(task_indices[i]), str(ep_row["tasks"][0]))
+                    dataset.add_frame(
+                        {
+                            "action": actions[i],
+                            "observation.state": sim_state,
+                            "observation.images.scene": out_scene,
+                            "observation.images.wrist": out_wrist,
+                            "task": task_text,
+                        }
+                    )
+
+                    robot.send_action(dict(zip(KEYS, commands[i].tolist(), strict=True)))
+                    total_frames += 1
+                    if (i + 1) % 50 == 0 or (i + 1) == len(ep_df):
+                        print(f"  episode {ep_idx}: {i + 1}/{len(ep_df)} frames", flush=True)
+
+                dataset.save_episode()
+                print(f"Saved episode {ep_idx} ({len(ep_df)} frames)", flush=True)
+        finally:
+            robot.disconnect()
+            dataset.finalize()
 
     # Losslessly normalize MP4 container timescale to 1/90000 (no re-encoding) to match §2 reference.
     for mp4_path in sorted((target_dir / "videos").rglob("*.mp4")):
@@ -447,6 +635,7 @@ def replay_and_export(
         "raw_render": bool(raw_render),
         "encoder_threads": int(encoder_threads),
         "streaming_encoding": bool(streaming_encoding),
+        "workers": int(effective_workers),
         "command": list(command) if command is not None else list(sys.argv),
     }
     prov_path = provenance_path_for(target_dir)
@@ -539,11 +728,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=DEFAULT_SOURCE,
         help=f"Reference LeRobot dataset directory (default: {DEFAULT_SOURCE})",
     )
+    default_out = resolve_default_out_dir()
     parser.add_argument(
         "--out-dir",
         type=Path,
-        default=DEFAULT_OUT_DIR,
-        help=f"Parent directory for generated sim dataset (default: {DEFAULT_OUT_DIR})",
+        default=default_out,
+        help=f"Parent directory for generated sim dataset (default: {default_out})",
     )
     parser.add_argument(
         "--out",
@@ -598,8 +788,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--encoder-threads",
         type=int,
-        default=1,
-        help="SVT-AV1 encoder thread count (lp=<N>, default: 1 per ARM64 emulation rule)",
+        default=2,
+        help="SVT-AV1 encoder thread count (lp=<N>, default: 2)",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=2,
+        help="Parallel MuJoCo render worker processes across episodes (default: 2; falls back to 1 for 1 episode)",
     )
     parser.add_argument(
         "--no-streaming-encoding",
@@ -638,6 +834,7 @@ def main(argv: list[str] | None = None) -> int:
         camera_latency_frames=args.camera_latency_frames,
         encoder_threads=args.encoder_threads,
         streaming_encoding=not args.no_streaming_encoding,
+        workers=args.workers,
         max_frames=args.max_frames,
         command=sys.argv if argv is None else ["cloud/sim_record.py", *argv],
     )

@@ -1,8 +1,8 @@
 @echo off
 setlocal
 rem Windows launcher for exporting a MuJoCo simulation LeRobot v3.0 dataset.
-rem Works completely offline with local ..\local\V1SchachBauer_clean and ..\local
-rem even when Google Drive (H:\...) from _env.cmd is unavailable.
+rem Prefers %HF_LEROBOT_HOME%\local or Google Drive H:\...\lerobot\local when mounted,
+rem and falls back cleanly to local ..\local when offline.
 
 cd /d "%~dp0"
 title NexArm F3A - MuJoCo Dataset Export
@@ -11,6 +11,17 @@ set "SIM_SCENE=%~dp0..\Schach\chess_scene.xml"
 set "SIM_SOURCE=%~dp0..\local\V1SchachBauer_clean"
 set "SIM_OUT_DIR=%~dp0..\local"
 set "SIM_CAMERA_CFG=%~dp0config\sim_camera.json"
+
+if defined HF_LEROBOT_HOME (
+  if exist "%HF_LEROBOT_HOME%\local" (
+    set "SIM_OUT_DIR=%HF_LEROBOT_HOME%\local"
+  )
+)
+if /i "%SIM_OUT_DIR%"=="%~dp0..\local" (
+  if exist "H:\Meine Ablage\02_ARBEIT_&_PROJEKTE\FluxAction\lerobot\local" (
+    set "SIM_OUT_DIR=H:\Meine Ablage\02_ARBEIT_&_PROJEKTE\FluxAction\lerobot\local"
+  )
+)
 
 if not exist "%~dp0plugin\.venv\Scripts\python.exe" (
   echo Die Plugin-Umgebung fehlt: %~dp0plugin\.venv
@@ -36,9 +47,9 @@ where uv >nul 2>&1 || (
 )
 
 echo Starte MuJoCo-Datensatz-Export ...
-echo   Quelle: %SIM_SOURCE%
-echo   Szene:  %SIM_SCENE%
-echo   Ziel:   %SIM_OUT_DIR%\V1SchachBauer_sim_YYYYMMDD_HHMMSS
+echo   Quelle: "%SIM_SOURCE%"
+echo   Szene:  "%SIM_SCENE%"
+echo   Ziel:   "%SIM_OUT_DIR%\V1SchachBauer_sim_YYYYMMDD_HHMMSS"
 echo.
 uv run --project plugin --with mujoco python cloud\sim_record.py --source "%SIM_SOURCE%" --scene "%SIM_SCENE%" --camera-config "%SIM_CAMERA_CFG%" --out-dir "%SIM_OUT_DIR%" --seed 42 %*
 set "RC=%ERRORLEVEL%"

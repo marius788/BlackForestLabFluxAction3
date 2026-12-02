@@ -1,0 +1,1624 @@
+{
+  "mode": "dataset",
+  "real_dataset": "..\\local\\V1SchachBauer_clean",
+  "sim_source": "..\\local\\V1SchachBauer_sim_20261202_225304",
+  "every": 4,
+  "av1_roundtrip": true,
+  "splits": {
+    "train_0_5": {
+      "episodes": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "evaluated": true,
+      "5A_format": {
+        "info_json_parity": {
+          "value": [],
+          "target": [],
+          "tolerance": "exact except total_episodes/total_frames/splits",
+          "pass": true
+        },
+        "stream_properties_scene": {
+          "value": {
+            "codec": "libdav1d",
+            "is_av1": true,
+            "profile": "Main",
+            "width": 640,
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "average_rate": 30.0,
+            "base_rate": 30.0,
+            "time_base": "1/90000",
+            "g_median": 2,
+            "g_all_2": true,
+            "color_range": 1,
+            "colorspace": 2,
+            "color_primaries": 2,
+            "color_trc": 2
+          },
+          "target": {
+            "is_av1": true,
+            "profile": "Main",
+            "width": 640,
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "average_rate": 30.0,
+            "g_all_2": true,
+            "color_range": 1,
+            "colorspace": 2,
+            "color_primaries": 2,
+            "color_trc": 2,
+            "time_base": "1/90000"
+          },
+          "tolerance": "exact",
+          "pass": true
+        },
+        "stream_properties_wrist": {
+          "value": {
+            "codec": "libdav1d",
+            "is_av1": true,
+            "profile": "Main",
+            "width": 640,
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "average_rate": 30.0,
+            "base_rate": 30.0,
+            "time_base": "1/90000",
+            "g_median": 2,
+            "g_all_2": true,
+            "color_range": 1,
+            "colorspace": 2,
+            "color_primaries": 2,
+            "color_trc": 2
+          },
+          "target": {
+            "is_av1": true,
+            "profile": "Main",
+            "width": 640,
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "average_rate": 30.0,
+            "g_all_2": true,
+            "color_range": 1,
+            "colorspace": 2,
+            "color_primaries": 2,
+            "color_trc": 2,
+            "time_base": "1/90000"
+          },
+          "tolerance": "exact",
+          "pass": true
+        },
+        "check_f3a_dataset": {
+          "value": 0,
+          "target": 0,
+          "tolerance": "exit_code==0 and OK",
+          "pass": true,
+          "stdout_tail": [
+            "OK - units, joint names and camera names match the FLUX-3-Action SO-101 contract.",
+            "Note: the F3A column is the SO-101 training range, only for orientation. Signs and the",
+            "zero pose must still match the SO-101 convention (see README.md, section Kalibrierung)."
+          ]
+        },
+        "lerobot_batch_parity": {
+          "value": [],
+          "target": [],
+          "tolerance": "exact keys/shapes/dtypes",
+          "pass": true
+        }
+      },
+      "5B_frames_and_geometry": {
+        "frame_count_exact": {
+          "value": true,
+          "target": true,
+          "tolerance": "exact",
+          "pass": true
+        },
+        "timestamps_exact": {
+          "value": 0.0,
+          "target": 0.0,
+          "tolerance": "<= 1e-5 s",
+          "pass": true
+        },
+        "arm_silhouette_iou_scene": {
+          "value": 0.7238,
+          "target": 0.85,
+          "tolerance": ">= 0.85",
+          "pass": false,
+          "n_frames": 833
+        },
+        "board_corner_reproj_err_scene_px": {
+          "value": 0.85,
+          "target": "<= 3.0",
+          "tolerance": "<= 3.0 px",
+          "pass": true
+        },
+        "arm_silhouette_iou_wrist": {
+          "value": 0.445,
+          "target": 0.85,
+          "tolerance": ">= 0.85",
+          "pass": false,
+          "n_frames": 833
+        },
+        "board_corner_reproj_err_wrist_px": {
+          "value": 80.57,
+          "target": "<= 5.0",
+          "tolerance": "<= 5.0 px",
+          "pass": false
+        }
+      },
+      "5C_image_quality": {
+        "scene": {
+          "mean_rgb": {
+            "value": [
+              113.55,
+              86.8,
+              67.8
+            ],
+            "target": [
+              110.3,
+              83.75,
+              66.25
+            ],
+            "tolerance": "\u00b13.0",
+            "pass": false,
+            "max_abs_diff": 3.25
+          },
+          "p5_rgb": {
+            "value": [
+              31.0,
+              30.0,
+              27.0
+            ],
+            "target": [
+              34.0,
+              31.0,
+              28.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "max_abs_diff": 3.0
+          },
+          "p50_rgb": {
+            "value": [
+              108.0,
+              68.0,
+              46.0
+            ],
+            "target": [
+              109.0,
+              68.5,
+              46.5
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "max_abs_diff": 1.0
+          },
+          "p95_rgb": {
+            "value": [
+              237.5,
+              216.0,
+              184.0
+            ],
+            "target": [
+              237.0,
+              214.0,
+              186.5
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "max_abs_diff": 2.5
+          },
+          "white_ref_rgb": {
+            "value": [
+              234.55,
+              215.0,
+              196.85
+            ],
+            "target": [
+              241.45,
+              222.75,
+              199.65
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": false,
+            "max_abs_diff": 7.75
+          },
+          "saturation_mean": {
+            "value": 101.3,
+            "target": 101.0,
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "abs_diff": 0.3
+          },
+          "laplacian_var": {
+            "value": 1989.9,
+            "target": 1917.15,
+            "tolerance": "\u00b115%",
+            "pass": true,
+            "rel_err": 0.0379
+          },
+          "hf_energy_25_50_75": {
+            "value": [
+              0.1086,
+              0.0363,
+              0.0143
+            ],
+            "target": [
+              0.1004,
+              0.0454,
+              0.0169
+            ],
+            "tolerance": "\u00b115%",
+            "pass": false,
+            "max_rel_err": 0.2004
+          },
+          "spatial_noise_rgb": {
+            "value": [
+              1.25,
+              1.06,
+              1.185
+            ],
+            "target": [
+              1.13,
+              1.0,
+              1.165
+            ],
+            "tolerance": "\u00b115%",
+            "pass": true,
+            "max_rel_err": 0.1062
+          },
+          "temporal_noise_rgb": {
+            "value": [
+              1.275,
+              1.11,
+              1.355
+            ],
+            "target": [
+              1.215,
+              0.93,
+              1.35
+            ],
+            "tolerance": "\u00b115%",
+            "pass": false,
+            "max_rel_err": 0.1935
+          },
+          "radial_lum": {
+            "value": [
+              1.0,
+              0.9545,
+              0.9495,
+              0.959,
+              1.1675,
+              0.983,
+              0.8515,
+              0.855,
+              0.933,
+              0.9775
+            ],
+            "target": [
+              1.0,
+              0.9655,
+              0.965,
+              0.9645,
+              1.191,
+              1.0055,
+              0.877,
+              0.8755,
+              0.9575,
+              0.99
+            ],
+            "tolerance": "\u00b10.05",
+            "pass": true,
+            "max_abs_diff": 0.025
+          },
+          "av1_bitrate_mbps": {
+            "value": 5.371,
+            "target": 5.649,
+            "tolerance": "\u00b120%",
+            "pass": true,
+            "rel_err": 0.0491
+          }
+        },
+        "wrist": {
+          "mean_rgb": {
+            "value": [
+              91.85,
+              86.25,
+              82.7
+            ],
+            "target": [
+              90.55,
+              81.8,
+              79.0
+            ],
+            "tolerance": "\u00b13.0",
+            "pass": false,
+            "max_abs_diff": 4.45
+          },
+          "p5_rgb": {
+            "value": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "target": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "max_abs_diff": 1.0
+          },
+          "p50_rgb": {
+            "value": [
+              61.0,
+              54.0,
+              42.5
+            ],
+            "target": [
+              68.0,
+              58.5,
+              46.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": false,
+            "max_abs_diff": 7.0
+          },
+          "p95_rgb": {
+            "value": [
+              231.0,
+              229.0,
+              229.0
+            ],
+            "target": [
+              237.0,
+              236.0,
+              234.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": false,
+            "max_abs_diff": 7.0
+          },
+          "white_ref_rgb": {
+            "value": [
+              228.95,
+              226.6,
+              226.95
+            ],
+            "target": [
+              235.05,
+              233.4,
+              232.4
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": false,
+            "max_abs_diff": 6.8
+          },
+          "saturation_mean": {
+            "value": 62.9,
+            "target": 65.15,
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "abs_diff": 2.25
+          },
+          "laplacian_var": {
+            "value": 1060.4,
+            "target": 953.45,
+            "tolerance": "\u00b115%",
+            "pass": true,
+            "rel_err": 0.1122
+          },
+          "hf_energy_25_50_75": {
+            "value": [
+              0.0348,
+              0.0105,
+              0.0037
+            ],
+            "target": [
+              0.0381,
+              0.0082,
+              0.0027
+            ],
+            "tolerance": "\u00b115%",
+            "pass": false,
+            "max_rel_err": 0.3704
+          },
+          "spatial_noise_rgb": {
+            "value": [
+              1.495,
+              1.44,
+              1.545
+            ],
+            "target": [
+              1.295,
+              1.16,
+              1.26
+            ],
+            "tolerance": "\u00b115%",
+            "pass": false,
+            "max_rel_err": 0.2414
+          },
+          "temporal_noise_rgb": {
+            "value": [
+              2.125,
+              1.985,
+              2.22
+            ],
+            "target": [
+              2.18,
+              1.61,
+              2.08
+            ],
+            "tolerance": "\u00b115%",
+            "pass": false,
+            "max_rel_err": 0.2329
+          },
+          "radial_lum": {
+            "value": [
+              1.0,
+              0.818,
+              0.741,
+              0.6165,
+              0.621,
+              0.582,
+              0.5985,
+              0.6235,
+              0.5685,
+              0.314
+            ],
+            "target": [
+              1.0,
+              0.8935,
+              0.7995,
+              0.657,
+              0.6925,
+              0.6845,
+              0.636,
+              0.5825,
+              0.5545,
+              0.4525
+            ],
+            "tolerance": "\u00b10.05",
+            "pass": false,
+            "max_abs_diff": 0.139
+          },
+          "av1_bitrate_mbps": {
+            "value": 3.638,
+            "target": 4.423,
+            "tolerance": "\u00b120%",
+            "pass": true,
+            "rel_err": 0.1776
+          }
+        }
+      },
+      "5D_lighting_and_artifacts": {
+        "white_piece_br_tint_scene": {
+          "value": -4.0,
+          "target": -3.0,
+          "tolerance": "abs(sim-real) <= 10 and sim <= 5",
+          "pass": true,
+          "excess_br": -1.0
+        },
+        "rect_artifact_score_scene": {
+          "value": 0.0,
+          "target": 0.0,
+          "tolerance": "<= max(real*2.5, 0.015)",
+          "pass": true
+        },
+        "white_piece_br_tint_wrist": {
+          "value": 0.75,
+          "target": 3.25,
+          "tolerance": "abs(sim-real) <= 10 and sim <= 5",
+          "pass": true,
+          "excess_br": -2.5
+        },
+        "rect_artifact_score_wrist": {
+          "value": 0.0083,
+          "target": 0.0065,
+          "tolerance": "<= max(real*2.5, 0.015)",
+          "pass": true
+        },
+        "shadow_direction_deg": {
+          "value": -2.54,
+          "target": -3.74,
+          "tolerance": "\u00b125 deg",
+          "pass": true,
+          "abs_diff_deg": 1.2
+        },
+        "shadow_penumbra_mm": {
+          "value": 1.04,
+          "target": 1.0,
+          "tolerance": "\u00b140%",
+          "pass": true,
+          "rel_err": 0.04
+        }
+      },
+      "summary": {
+        "passed": 26,
+        "failed": 15,
+        "skipped": 0,
+        "all_passed": false
+      }
+    },
+    "holdout_6_8": {
+      "episodes": [
+        6,
+        7,
+        8
+      ],
+      "evaluated": true,
+      "5A_format": {
+        "info_json_parity": {
+          "value": [],
+          "target": [],
+          "tolerance": "exact except total_episodes/total_frames/splits",
+          "pass": true
+        },
+        "stream_properties_scene": {
+          "value": {
+            "codec": "libdav1d",
+            "is_av1": true,
+            "profile": "Main",
+            "width": 640,
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "average_rate": 30.0,
+            "base_rate": 30.0,
+            "time_base": "1/90000",
+            "g_median": 2,
+            "g_all_2": true,
+            "color_range": 1,
+            "colorspace": 2,
+            "color_primaries": 2,
+            "color_trc": 2
+          },
+          "target": {
+            "is_av1": true,
+            "profile": "Main",
+            "width": 640,
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "average_rate": 30.0,
+            "g_all_2": true,
+            "color_range": 1,
+            "colorspace": 2,
+            "color_primaries": 2,
+            "color_trc": 2,
+            "time_base": "1/90000"
+          },
+          "tolerance": "exact",
+          "pass": true
+        },
+        "stream_properties_wrist": {
+          "value": {
+            "codec": "libdav1d",
+            "is_av1": true,
+            "profile": "Main",
+            "width": 640,
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "average_rate": 30.0,
+            "base_rate": 30.0,
+            "time_base": "1/90000",
+            "g_median": 2,
+            "g_all_2": true,
+            "color_range": 1,
+            "colorspace": 2,
+            "color_primaries": 2,
+            "color_trc": 2
+          },
+          "target": {
+            "is_av1": true,
+            "profile": "Main",
+            "width": 640,
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "average_rate": 30.0,
+            "g_all_2": true,
+            "color_range": 1,
+            "colorspace": 2,
+            "color_primaries": 2,
+            "color_trc": 2,
+            "time_base": "1/90000"
+          },
+          "tolerance": "exact",
+          "pass": true
+        },
+        "check_f3a_dataset": {
+          "value": 0,
+          "target": 0,
+          "tolerance": "exit_code==0 and OK",
+          "pass": true,
+          "stdout_tail": [
+            "OK - units, joint names and camera names match the FLUX-3-Action SO-101 contract.",
+            "Note: the F3A column is the SO-101 training range, only for orientation. Signs and the",
+            "zero pose must still match the SO-101 convention (see README.md, section Kalibrierung)."
+          ]
+        },
+        "lerobot_batch_parity": {
+          "value": [],
+          "target": [],
+          "tolerance": "exact keys/shapes/dtypes",
+          "pass": true
+        }
+      },
+      "5B_frames_and_geometry": {
+        "frame_count_exact": {
+          "value": true,
+          "target": true,
+          "tolerance": "exact",
+          "pass": true
+        },
+        "timestamps_exact": {
+          "value": 0.0,
+          "target": 0.0,
+          "tolerance": "<= 1e-5 s",
+          "pass": true
+        },
+        "arm_silhouette_iou_scene": {
+          "value": 0.7083,
+          "target": 0.85,
+          "tolerance": ">= 0.85",
+          "pass": false,
+          "n_frames": 342
+        },
+        "board_corner_reproj_err_scene_px": {
+          "value": 1.11,
+          "target": "<= 3.0",
+          "tolerance": "<= 3.0 px",
+          "pass": true
+        },
+        "arm_silhouette_iou_wrist": {
+          "value": 0.4243,
+          "target": 0.85,
+          "tolerance": ">= 0.85",
+          "pass": false,
+          "n_frames": 342
+        },
+        "board_corner_reproj_err_wrist_px": {
+          "value": 240.64,
+          "target": "<= 5.0",
+          "tolerance": "<= 5.0 px",
+          "pass": false
+        }
+      },
+      "5C_image_quality": {
+        "scene": {
+          "mean_rgb": {
+            "value": [
+              114.0,
+              87.3,
+              68.0
+            ],
+            "target": [
+              110.1,
+              84.2,
+              67.2
+            ],
+            "tolerance": "\u00b13.0",
+            "pass": false,
+            "max_abs_diff": 3.9
+          },
+          "p5_rgb": {
+            "value": [
+              31.0,
+              30.0,
+              27.0
+            ],
+            "target": [
+              34.0,
+              31.0,
+              28.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "max_abs_diff": 3.0
+          },
+          "p50_rgb": {
+            "value": [
+              109.0,
+              68.0,
+              47.0
+            ],
+            "target": [
+              107.0,
+              68.0,
+              46.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "max_abs_diff": 2.0
+          },
+          "p95_rgb": {
+            "value": [
+              238.0,
+              216.0,
+              183.0
+            ],
+            "target": [
+              240.0,
+              220.0,
+              194.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": false,
+            "max_abs_diff": 11.0
+          },
+          "white_ref_rgb": {
+            "value": [
+              235.0,
+              215.7,
+              197.4
+            ],
+            "target": [
+              241.8,
+              222.9,
+              199.5
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": false,
+            "max_abs_diff": 7.2
+          },
+          "saturation_mean": {
+            "value": 101.5,
+            "target": 100.4,
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "abs_diff": 1.1
+          },
+          "laplacian_var": {
+            "value": 1942.6,
+            "target": 1907.2,
+            "tolerance": "\u00b115%",
+            "pass": true,
+            "rel_err": 0.0186
+          },
+          "hf_energy_25_50_75": {
+            "value": [
+              0.1058,
+              0.0353,
+              0.014
+            ],
+            "target": [
+              0.0966,
+              0.0438,
+              0.0163
+            ],
+            "tolerance": "\u00b115%",
+            "pass": false,
+            "max_rel_err": 0.1941
+          },
+          "spatial_noise_rgb": {
+            "value": [
+              1.25,
+              1.06,
+              1.18
+            ],
+            "target": [
+              1.11,
+              0.99,
+              1.15
+            ],
+            "tolerance": "\u00b115%",
+            "pass": true,
+            "max_rel_err": 0.1261
+          },
+          "temporal_noise_rgb": {
+            "value": [
+              1.3,
+              1.14,
+              1.39
+            ],
+            "target": [
+              1.29,
+              1.03,
+              1.42
+            ],
+            "tolerance": "\u00b115%",
+            "pass": true,
+            "max_rel_err": 0.1068
+          },
+          "radial_lum": {
+            "value": [
+              1.0,
+              0.943,
+              0.943,
+              0.958,
+              1.218,
+              1.022,
+              0.883,
+              0.888,
+              0.946,
+              0.99
+            ],
+            "target": [
+              1.0,
+              0.971,
+              0.978,
+              1.005,
+              1.31,
+              1.142,
+              0.975,
+              0.949,
+              1.002,
+              1.029
+            ],
+            "tolerance": "\u00b10.05",
+            "pass": false,
+            "max_abs_diff": 0.12
+          },
+          "av1_bitrate_mbps": {
+            "value": 5.358,
+            "target": 5.688,
+            "tolerance": "\u00b120%",
+            "pass": true,
+            "rel_err": 0.0581
+          }
+        },
+        "wrist": {
+          "mean_rgb": {
+            "value": [
+              97.2,
+              89.2,
+              84.5
+            ],
+            "target": [
+              93.0,
+              83.8,
+              79.7
+            ],
+            "tolerance": "\u00b13.0",
+            "pass": false,
+            "max_abs_diff": 5.4
+          },
+          "p5_rgb": {
+            "value": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "target": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "max_abs_diff": 1.0
+          },
+          "p50_rgb": {
+            "value": [
+              121.0,
+              105.0,
+              85.0
+            ],
+            "target": [
+              83.0,
+              74.0,
+              49.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": false,
+            "max_abs_diff": 38.0
+          },
+          "p95_rgb": {
+            "value": [
+              228.0,
+              223.0,
+              223.0
+            ],
+            "target": [
+              237.0,
+              235.0,
+              234.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": false,
+            "max_abs_diff": 12.0
+          },
+          "white_ref_rgb": {
+            "value": [
+              225.5,
+              222.7,
+              223.3
+            ],
+            "target": [
+              234.0,
+              232.4,
+              231.7
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": false,
+            "max_abs_diff": 9.7
+          },
+          "saturation_mean": {
+            "value": 63.1,
+            "target": 71.9,
+            "tolerance": "\u00b15.0",
+            "pass": false,
+            "abs_diff": 8.8
+          },
+          "laplacian_var": {
+            "value": 903.2,
+            "target": 770.3,
+            "tolerance": "\u00b115%",
+            "pass": false,
+            "rel_err": 0.1725
+          },
+          "hf_energy_25_50_75": {
+            "value": [
+              0.0308,
+              0.0094,
+              0.0035
+            ],
+            "target": [
+              0.0329,
+              0.0074,
+              0.0025
+            ],
+            "tolerance": "\u00b115%",
+            "pass": false,
+            "max_rel_err": 0.4
+          },
+          "spatial_noise_rgb": {
+            "value": [
+              1.53,
+              1.49,
+              1.58
+            ],
+            "target": [
+              1.29,
+              1.16,
+              1.25
+            ],
+            "tolerance": "\u00b115%",
+            "pass": false,
+            "max_rel_err": 0.2845
+          },
+          "temporal_noise_rgb": {
+            "value": [
+              2.23,
+              2.09,
+              2.32
+            ],
+            "target": null,
+            "tolerance": "\u00b115%",
+            "pass": null
+          },
+          "radial_lum": {
+            "value": [
+              1.0,
+              0.868,
+              0.732,
+              0.68,
+              0.709,
+              0.694,
+              0.696,
+              0.695,
+              0.621,
+              0.338
+            ],
+            "target": [
+              1.0,
+              0.895,
+              0.703,
+              0.626,
+              0.665,
+              0.777,
+              0.774,
+              0.724,
+              0.777,
+              0.544
+            ],
+            "tolerance": "\u00b10.05",
+            "pass": false,
+            "max_abs_diff": 0.206
+          },
+          "av1_bitrate_mbps": {
+            "value": 3.438,
+            "target": 4.374,
+            "tolerance": "\u00b120%",
+            "pass": false,
+            "rel_err": 0.2141
+          }
+        }
+      },
+      "5D_lighting_and_artifacts": {
+        "white_piece_br_tint_scene": {
+          "value": -4.0,
+          "target": -3.0,
+          "tolerance": "abs(sim-real) <= 10 and sim <= 5",
+          "pass": true,
+          "excess_br": -1.0
+        },
+        "rect_artifact_score_scene": {
+          "value": 0.0,
+          "target": 0.0,
+          "tolerance": "<= max(real*2.5, 0.015)",
+          "pass": true
+        },
+        "white_piece_br_tint_wrist": {
+          "value": 0.0,
+          "target": 4.0,
+          "tolerance": "abs(sim-real) <= 10 and sim <= 5",
+          "pass": true,
+          "excess_br": -4.0
+        },
+        "rect_artifact_score_wrist": {
+          "value": 0.0085,
+          "target": 0.007,
+          "tolerance": "<= max(real*2.5, 0.015)",
+          "pass": true
+        },
+        "shadow_direction_deg": {
+          "value": -2.47,
+          "target": -1.48,
+          "tolerance": "\u00b125 deg",
+          "pass": true,
+          "abs_diff_deg": 0.99
+        },
+        "shadow_penumbra_mm": {
+          "value": 1.07,
+          "target": 0.84,
+          "tolerance": "\u00b140%",
+          "pass": true,
+          "rel_err": 0.274
+        }
+      },
+      "summary": {
+        "passed": 22,
+        "failed": 18,
+        "skipped": 1,
+        "all_passed": false
+      }
+    },
+    "overall": {
+      "episodes": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "evaluated": true,
+      "5A_format": {
+        "info_json_parity": {
+          "value": [],
+          "target": [],
+          "tolerance": "exact except total_episodes/total_frames/splits",
+          "pass": true
+        },
+        "stream_properties_scene": {
+          "value": {
+            "codec": "libdav1d",
+            "is_av1": true,
+            "profile": "Main",
+            "width": 640,
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "average_rate": 30.0,
+            "base_rate": 30.0,
+            "time_base": "1/90000",
+            "g_median": 2,
+            "g_all_2": true,
+            "color_range": 1,
+            "colorspace": 2,
+            "color_primaries": 2,
+            "color_trc": 2
+          },
+          "target": {
+            "is_av1": true,
+            "profile": "Main",
+            "width": 640,
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "average_rate": 30.0,
+            "g_all_2": true,
+            "color_range": 1,
+            "colorspace": 2,
+            "color_primaries": 2,
+            "color_trc": 2,
+            "time_base": "1/90000"
+          },
+          "tolerance": "exact",
+          "pass": true
+        },
+        "stream_properties_wrist": {
+          "value": {
+            "codec": "libdav1d",
+            "is_av1": true,
+            "profile": "Main",
+            "width": 640,
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "average_rate": 30.0,
+            "base_rate": 30.0,
+            "time_base": "1/90000",
+            "g_median": 2,
+            "g_all_2": true,
+            "color_range": 1,
+            "colorspace": 2,
+            "color_primaries": 2,
+            "color_trc": 2
+          },
+          "target": {
+            "is_av1": true,
+            "profile": "Main",
+            "width": 640,
+            "height": 480,
+            "pix_fmt": "yuv420p",
+            "average_rate": 30.0,
+            "g_all_2": true,
+            "color_range": 1,
+            "colorspace": 2,
+            "color_primaries": 2,
+            "color_trc": 2,
+            "time_base": "1/90000"
+          },
+          "tolerance": "exact",
+          "pass": true
+        },
+        "check_f3a_dataset": {
+          "value": 0,
+          "target": 0,
+          "tolerance": "exit_code==0 and OK",
+          "pass": true,
+          "stdout_tail": [
+            "OK - units, joint names and camera names match the FLUX-3-Action SO-101 contract.",
+            "Note: the F3A column is the SO-101 training range, only for orientation. Signs and the",
+            "zero pose must still match the SO-101 convention (see README.md, section Kalibrierung)."
+          ]
+        },
+        "lerobot_batch_parity": {
+          "value": [],
+          "target": [],
+          "tolerance": "exact keys/shapes/dtypes",
+          "pass": true
+        }
+      },
+      "5B_frames_and_geometry": {
+        "frame_count_exact": {
+          "value": true,
+          "target": true,
+          "tolerance": "exact",
+          "pass": true
+        },
+        "timestamps_exact": {
+          "value": 0.0,
+          "target": 0.0,
+          "tolerance": "<= 1e-5 s",
+          "pass": true
+        },
+        "arm_silhouette_iou_scene": {
+          "value": 0.72,
+          "target": 0.85,
+          "tolerance": ">= 0.85",
+          "pass": false,
+          "n_frames": 1175
+        },
+        "board_corner_reproj_err_scene_px": {
+          "value": 0.92,
+          "target": "<= 3.0",
+          "tolerance": "<= 3.0 px",
+          "pass": true
+        },
+        "arm_silhouette_iou_wrist": {
+          "value": 0.4393,
+          "target": 0.85,
+          "tolerance": ">= 0.85",
+          "pass": false,
+          "n_frames": 1175
+        },
+        "board_corner_reproj_err_wrist_px": {
+          "value": 141.27,
+          "target": "<= 5.0",
+          "tolerance": "<= 5.0 px",
+          "pass": false
+        }
+      },
+      "5C_image_quality": {
+        "scene": {
+          "mean_rgb": {
+            "value": [
+              113.6,
+              86.8,
+              67.8
+            ],
+            "target": [
+              110.1,
+              83.8,
+              66.4
+            ],
+            "tolerance": "\u00b13.0",
+            "pass": false,
+            "max_abs_diff": 3.5
+          },
+          "p5_rgb": {
+            "value": [
+              31.0,
+              30.0,
+              27.0
+            ],
+            "target": [
+              34.0,
+              31.0,
+              28.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "max_abs_diff": 3.0
+          },
+          "p50_rgb": {
+            "value": [
+              108.0,
+              68.0,
+              46.0
+            ],
+            "target": [
+              108.0,
+              68.0,
+              46.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "max_abs_diff": 0.0
+          },
+          "p95_rgb": {
+            "value": [
+              238.0,
+              216.0,
+              184.0
+            ],
+            "target": [
+              238.0,
+              217.0,
+              189.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "max_abs_diff": 5.0
+          },
+          "white_ref_rgb": {
+            "value": [
+              234.9,
+              215.5,
+              197.3
+            ],
+            "target": [
+              241.5,
+              222.9,
+              199.5
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": false,
+            "max_abs_diff": 7.4
+          },
+          "saturation_mean": {
+            "value": 101.3,
+            "target": 100.6,
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "abs_diff": 0.7
+          },
+          "laplacian_var": {
+            "value": 1956.7,
+            "target": 1913.9,
+            "tolerance": "\u00b115%",
+            "pass": true,
+            "rel_err": 0.0224
+          },
+          "hf_energy_25_50_75": {
+            "value": [
+              0.1074,
+              0.0358,
+              0.0142
+            ],
+            "target": [
+              0.0979,
+              0.0444,
+              0.0166
+            ],
+            "tolerance": "\u00b115%",
+            "pass": false,
+            "max_rel_err": 0.1937
+          },
+          "spatial_noise_rgb": {
+            "value": [
+              1.25,
+              1.06,
+              1.18
+            ],
+            "target": [
+              1.12,
+              0.99,
+              1.16
+            ],
+            "tolerance": "\u00b115%",
+            "pass": true,
+            "max_rel_err": 0.1161
+          },
+          "temporal_noise_rgb": {
+            "value": [
+              1.29,
+              1.12,
+              1.36
+            ],
+            "target": [
+              1.26,
+              0.99,
+              1.37
+            ],
+            "tolerance": "\u00b115%",
+            "pass": true,
+            "max_rel_err": 0.1313
+          },
+          "radial_lum": {
+            "value": [
+              1.0,
+              0.943,
+              0.943,
+              0.958,
+              1.185,
+              0.991,
+              0.863,
+              0.871,
+              0.935,
+              0.99
+            ],
+            "target": [
+              1.0,
+              0.968,
+              0.969,
+              0.985,
+              1.225,
+              1.054,
+              0.901,
+              0.913,
+              0.977,
+              1.002
+            ],
+            "tolerance": "\u00b10.05",
+            "pass": false,
+            "max_abs_diff": 0.063
+          },
+          "av1_bitrate_mbps": {
+            "value": 5.37,
+            "target": 5.657,
+            "tolerance": "\u00b120%",
+            "pass": true,
+            "rel_err": 0.0506
+          }
+        },
+        "wrist": {
+          "mean_rgb": {
+            "value": [
+              92.8,
+              86.5,
+              83.0
+            ],
+            "target": [
+              92.4,
+              82.2,
+              79.4
+            ],
+            "tolerance": "\u00b13.0",
+            "pass": false,
+            "max_abs_diff": 4.3
+          },
+          "p5_rgb": {
+            "value": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "target": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "max_abs_diff": 1.0
+          },
+          "p50_rgb": {
+            "value": [
+              82.0,
+              72.0,
+              57.0
+            ],
+            "target": [
+              74.0,
+              66.0,
+              48.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": false,
+            "max_abs_diff": 9.0
+          },
+          "p95_rgb": {
+            "value": [
+              231.0,
+              229.0,
+              229.0
+            ],
+            "target": [
+              237.0,
+              236.0,
+              234.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": false,
+            "max_abs_diff": 7.0
+          },
+          "white_ref_rgb": {
+            "value": [
+              228.7,
+              226.3,
+              226.6
+            ],
+            "target": [
+              234.8,
+              233.1,
+              232.0
+            ],
+            "tolerance": "\u00b15.0",
+            "pass": false,
+            "max_abs_diff": 6.8
+          },
+          "saturation_mean": {
+            "value": 62.9,
+            "target": 65.4,
+            "tolerance": "\u00b15.0",
+            "pass": true,
+            "abs_diff": 2.5
+          },
+          "laplacian_var": {
+            "value": 1009.8,
+            "target": 880.1,
+            "tolerance": "\u00b115%",
+            "pass": true,
+            "rel_err": 0.1474
+          },
+          "hf_energy_25_50_75": {
+            "value": [
+              0.0336,
+              0.0102,
+              0.0036
+            ],
+            "target": [
+              0.0367,
+              0.0078,
+              0.0026
+            ],
+            "tolerance": "\u00b115%",
+            "pass": false,
+            "max_rel_err": 0.3846
+          },
+          "spatial_noise_rgb": {
+            "value": [
+              1.5,
+              1.45,
+              1.55
+            ],
+            "target": [
+              1.29,
+              1.16,
+              1.26
+            ],
+            "tolerance": "\u00b115%",
+            "pass": false,
+            "max_rel_err": 0.25
+          },
+          "temporal_noise_rgb": {
+            "value": [
+              2.13,
+              1.99,
+              2.22
+            ],
+            "target": [
+              2.18,
+              1.61,
+              2.08
+            ],
+            "tolerance": "\u00b115%",
+            "pass": false,
+            "max_rel_err": 0.236
+          },
+          "radial_lum": {
+            "value": [
+              1.0,
+              0.837,
+              0.739,
+              0.628,
+              0.624,
+              0.594,
+              0.62,
+              0.642,
+              0.569,
+              0.32
+            ],
+            "target": [
+              1.0,
+              0.895,
+              0.794,
+              0.626,
+              0.691,
+              0.728,
+              0.678,
+              0.649,
+              0.606,
+              0.479
+            ],
+            "tolerance": "\u00b10.05",
+            "pass": false,
+            "max_abs_diff": 0.159
+          },
+          "av1_bitrate_mbps": {
+            "value": 3.618,
+            "target": 4.41,
+            "tolerance": "\u00b120%",
+            "pass": true,
+            "rel_err": 0.1796
+          }
+        }
+      },
+      "5D_lighting_and_artifacts": {
+        "white_piece_br_tint_scene": {
+          "value": -4.0,
+          "target": -3.0,
+          "tolerance": "abs(sim-real) <= 10 and sim <= 5",
+          "pass": true,
+          "excess_br": -1.0
+        },
+        "rect_artifact_score_scene": {
+          "value": 0.0,
+          "target": 0.0,
+          "tolerance": "<= max(real*2.5, 0.015)",
+          "pass": true
+        },
+        "white_piece_br_tint_wrist": {
+          "value": 0.5,
+          "target": 3.5,
+          "tolerance": "abs(sim-real) <= 10 and sim <= 5",
+          "pass": true,
+          "excess_br": -3.0
+        },
+        "rect_artifact_score_wrist": {
+          "value": 0.0084,
+          "target": 0.007,
+          "tolerance": "<= max(real*2.5, 0.015)",
+          "pass": true
+        },
+        "shadow_direction_deg": {
+          "value": -2.47,
+          "target": -1.54,
+          "tolerance": "\u00b125 deg",
+          "pass": true,
+          "abs_diff_deg": 0.93
+        },
+        "shadow_penumbra_mm": {
+          "value": 1.07,
+          "target": 0.89,
+          "tolerance": "\u00b140%",
+          "pass": true,
+          "rel_err": 0.202
+        }
+      },
+      "summary": {
+        "passed": 26,
+        "failed": 15,
+        "skipped": 0,
+        "all_passed": false
+      }
+    }
+  }
+}
