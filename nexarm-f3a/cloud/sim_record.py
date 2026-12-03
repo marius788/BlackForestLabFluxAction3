@@ -59,7 +59,7 @@ from sim import (  # noqa: E402
 )
 
 DEFAULT_SOURCE = REPO_ROOT.parent / "local" / "V1SchachBauer_clean"
-GDRIVE_OUT_DIR = Path(r"H:\Meine Ablage\02_ARBEIT_&_PROJEKTE\FluxAction\lerobot\local")
+GDRIVE_OUT_DIR = Path(r"H:\Meine Ablage\01_STUDIUM_HKA\03_WS_26_27_Shenzhen\Reinforcement_Learning\FluxAction\lerobot\local")
 DEFAULT_SCENE = SCHACH_DIR / "chess_scene.xml"
 DEFAULT_NAME_PREFIX = "V1SchachBauer_sim"
 

@@ -46,37 +46,47 @@ simulation_data/
 
 ## Erzeugter Sim-Datensatz (LeRobot v3.0, 9 Episoden / 4.683 Frames)
 
-- **Datensatz:** `H:\Meine Ablage\02_ARBEIT_&_PROJEKTE\FluxAction\lerobot\local\V1SchachBauer_sim_20261202_225304`
-- **Provenance (neben dem Datensatz, nicht in `meta/`):** `H:\Meine Ablage\02_ARBEIT_&_PROJEKTE\FluxAction\lerobot\local\V1SchachBauer_sim_20261202_225304_provenance.json`
+- **Datensatz** `H:\Meine Ablage\01_STUDIUM_HKA\03_WS_26_27_Shenzhen\Reinforcement_Learning\FluxAction\lerobot\local\V1SchachBauer_sim_20261202_225304`
+- **Provenance** `V1SchachBauer_sim_20261202_225304_provenance.json` liegt neben dem Datensatz.
 - **Hinweis zur Hintergrundtextur (§9):** In `cloud/sim_scene.py` (`_LAB_BACKDROP_JPEG_B64`) wird für die linke Laborwand/Regale der `scene`-Kamera eine **statische** 256×192-Hintergrundtextur verwendet, die einmalig aus dem zeitlichen Median von 64 echten Frames der Trainings-Episoden 0–5 (mit ausmaskiertem/inpaintetem Arm und neutralisiertem Schachbrettbereich) erzeugt wurde. Es werden zu keinem Zeitpunkt echte Pixel pro Frame in die Simulationsausgabe kopiert; die Holdout-Episoden 6–8 wurden für Kalibrierung und Textur nicht verwendet (§5E).
 
+## Abnahmestand auf Episoden 6–8
+
+Das [Scoreboard](05_matched/scoreboard.json) verzeichnet 22 bestandene, 18 verfehlte und eine übersprungene Prüfung. LeRobot-/AV1-Format, Frame-Anzahl, Timestamps und alle sechs Beleuchtungs- und Artefaktmetriken bestehen. Die Scene-Brettecken erreichen 1,11 px bei maximal 3 px. Bei der Wrist-Kamera meldet der Detektor 240,64 px bei maximal 5 px. Die mediane Arm-Silhouetten-IoU liegt bei 0,708 (Scene) und 0,424 (Wrist) bei einem Ziel von jeweils 0,85.
+
+Als Nächstes die Zuordnung der Wrist-Brettecken anhand der Trainingsepisoden 0–5 überprüfen und den Kamerafit sowie die Silhouettenmessung dort eingrenzen. Anschließend die verbleibenden ISP-Abweichungen bei Helligkeit, Weißreferenz, Frequenzenergie und Wrist-Rauschen auf 0–5 nachkalibrieren und den dekodierten AV1-Holdout erneut auswerten.
+
 ## Reproduktionsbefehle (PowerShell 5.1, aus `nexarm-f3a`)
+
+```powershell
+$driveLocal = 'H:\Meine Ablage\01_STUDIUM_HKA\03_WS_26_27_Shenzhen\Reinforcement_Learning\FluxAction\lerobot\local'
+$realDataset = Join-Path $driveLocal 'V1SchachBauer_clean'
+$simDataset = Join-Path $driveLocal 'V1SchachBauer_sim_20261202_225304'
+```
 
 ### 1. Sim-Datensatz exportieren (LeRobot v3.0, SVT-AV1 `crf 30`, deterministischer Seed)
 
 ```powershell
-# Schnellstart (Standard-Ausgabe nach H:\...\local bzw. Fallback ..\local):
-.\sim-record.cmd --seed 42
+# Schnellstart mit explizitem Ziel auf H:
+.\sim-record.cmd --source "$realDataset" --out-dir "$driveLocal" --seed 42
 
 # Oder direkt über uv:
 uv run --project plugin --with mujoco python cloud\sim_record.py `
-  --dataset ..\local\V1SchachBauer_clean --scene ..\Schach\chess_scene.xml `
+  --dataset "$realDataset" --scene ..\Schach\chess_scene.xml --out-dir "$driveLocal" `
   --camera-config config\sim_camera.json --workers 2 --seed 42
 ```
 
 ### 2. Datensatz-Format prüfen (§5A)
 
 ```powershell
-uv run --project plugin python tools\check_f3a_dataset.py `
-  "H:\Meine Ablage\02_ARBEIT_&_PROJEKTE\FluxAction\lerobot\local\V1SchachBauer_sim_20261202_225304"
+uv run --project plugin python tools\check_f3a_dataset.py "$simDataset"
 ```
 
 ### 3. Scoreboard, Kontaktabzug & Real|Sim-Video erzeugen (`05_matched`)
 
 ```powershell
 uv run --project plugin --with mujoco python cloud\sim_metrics.py `
-  --real ..\local\V1SchachBauer_clean `
-  --sim "H:\Meine Ablage\02_ARBEIT_&_PROJEKTE\FluxAction\lerobot\local\V1SchachBauer_sim_20261202_225304" `
+  --real "$realDataset" --sim "$simDataset" `
   --every 4 --out simulation_data\05_matched
 ```
 
@@ -84,7 +94,7 @@ uv run --project plugin --with mujoco python cloud\sim_metrics.py `
 
 ```powershell
 uv run --project plugin --with mujoco python cloud\compare_sim_real.py `
-  --dataset ..\local\V1SchachBauer_clean --episode 0 --scene ..\Schach\chess_scene.xml
+  --dataset "$realDataset" --episode 0 --scene ..\Schach\chess_scene.xml
 ```
 
 ### 5. Testsuite ausführen

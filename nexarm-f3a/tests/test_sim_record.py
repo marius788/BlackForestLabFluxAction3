@@ -237,4 +237,3 @@ def test_sim_record_parallel_workers_determinism(tmp_path):
         assert len(f1) == len(f2) == 8
         for a, b in zip(f1, f2, strict=True):
             np.testing.assert_array_equal(a, b)
-

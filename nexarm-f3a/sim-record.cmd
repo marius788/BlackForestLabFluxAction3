@@ -11,6 +11,7 @@ set "SIM_SCENE=%~dp0..\Schach\chess_scene.xml"
 set "SIM_SOURCE=%~dp0..\local\V1SchachBauer_clean"
 set "SIM_OUT_DIR=%~dp0..\local"
 set "SIM_CAMERA_CFG=%~dp0config\sim_camera.json"
+set "SIM_DRIVE_LOCAL=H:\Meine Ablage\01_STUDIUM_HKA\03_WS_26_27_Shenzhen\Reinforcement_Learning\FluxAction\lerobot\local"
 
 if defined HF_LEROBOT_HOME (
   if exist "%HF_LEROBOT_HOME%\local" (
@@ -18,8 +19,8 @@ if defined HF_LEROBOT_HOME (
   )
 )
 if /i "%SIM_OUT_DIR%"=="%~dp0..\local" (
-  if exist "H:\Meine Ablage\02_ARBEIT_&_PROJEKTE\FluxAction\lerobot\local" (
-    set "SIM_OUT_DIR=H:\Meine Ablage\02_ARBEIT_&_PROJEKTE\FluxAction\lerobot\local"
+  if exist "%SIM_DRIVE_LOCAL%" (
+    set "SIM_OUT_DIR=%SIM_DRIVE_LOCAL%"
   )
 )
 
@@ -36,8 +37,8 @@ if not exist "%~dp0third_party\khanhthanhdev-lerobot-nexarm\sim\description\mjcf
   exit /b 1
 )
 if not exist "%SIM_SOURCE%\meta\info.json" (
-  if exist "H:\Meine Ablage\02_ARBEIT_&_PROJEKTE\FluxAction\lerobot\local\V1SchachBauer_clean\meta\info.json" (
-    set "SIM_SOURCE=H:\Meine Ablage\02_ARBEIT_&_PROJEKTE\FluxAction\lerobot\local\V1SchachBauer_clean"
+  if exist "%SIM_DRIVE_LOCAL%\V1SchachBauer_clean\meta\info.json" (
+    set "SIM_SOURCE=%SIM_DRIVE_LOCAL%\V1SchachBauer_clean"
   )
 )
 where uv >nul 2>&1 || (
