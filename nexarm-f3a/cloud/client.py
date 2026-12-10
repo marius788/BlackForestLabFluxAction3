@@ -6,8 +6,11 @@ full-chunk step/excursion safety checks and --port override.
     python cloud/client.py --task "put the small box on top of the big box" --fake-robot
     python cloud/client.py --task "..." --config config/inference.yaml
     python cloud/client.py --task "..." --config config/inference.yaml --execute
+    python cloud/client.py --task "..." --config config/inference.yaml --execute --home
 
 Without --execute nothing is sent to the arm: plans are only requested, checked and logged.
+--home first drives the arm slowly to the training start pose (start_pose in config/joint_limits.json,
+or --home-pose) and checks that it got there; the model's history starts only after that move.
 --fake-robot needs no arm and no cameras; it tests the server and the tunnel end to end.
 --sim SCENE.xml drives a simulated NexArm in MuJoCo instead (see cloud/sim.py).
 
@@ -25,6 +28,7 @@ import argparse
 import base64
 import collections
 import json
+import math
 import sys
 import time
 import urllib.request
@@ -62,6 +66,48 @@ def load_joint_limits(path: Path) -> dict[str, tuple[float, float]]:
     """Joint ranges of the training data as written by cloud/make_joint_limits.py."""
     joints = json.loads(path.read_text(encoding="utf-8"))["joints"]
     return {name: (float(low), float(high)) for name, (low, high) in joints.items()}
+
+
+def load_start_pose(path: Path) -> list[float] | None:
+    """The training start pose written by cloud/make_joint_limits.py, in JOINT_NAMES order, if present."""
+    pose = json.loads(path.read_text(encoding="utf-8")).get("start_pose")
+    if not pose:
+        return None
+    return [float(pose[name]) for name in JOINT_NAMES]
+
+
+def parse_pose(text: str) -> list[float]:
+    """'a,b,c,d,e,f' -> six floats in JOINT_NAMES order (arm joints in degrees, gripper 0..100)."""
+    values = [float(value) for value in text.replace(" ", "").split(",") if value]
+    if len(values) != len(JOINT_NAMES):
+        raise ValueError(f"expected {len(JOINT_NAMES)} comma-separated values ({', '.join(JOINT_NAMES)})")
+    return values
+
+
+def home_path(
+    start: list[float],
+    target: list[float],
+    arm_speed: float = 15.0,
+    gripper_speed: float = 30.0,
+    fps: float = 30.0,
+) -> list[list[float]]:
+    """Commands at `fps` that move every joint from start to target and arrive together.
+
+    The profile is a half cosine: it starts and ends at rest, and its peak speed (pi/2 times the mean)
+    stays at or below arm_speed (degrees per second) and gripper_speed (percent points per second).
+    The last command is exactly the target.
+    """
+    duration = 0.0
+    for name, a, b in zip(JOINT_NAMES, start, target, strict=True):
+        speed = gripper_speed if name == "gripper" else arm_speed
+        duration = max(duration, abs(b - a) / speed * math.pi / 2)
+    steps = max(1, math.ceil(duration * fps))
+    path = []
+    for step in range(1, steps + 1):
+        weight = (1 - math.cos(math.pi * step / steps)) / 2
+        path.append([a + (b - a) * weight for a, b in zip(start, target, strict=True)])
+    path[-1] = list(target)
+    return path
 
 
 def out_of_range(
@@ -242,6 +288,83 @@ class Client:
         if self.log_path is not None:
             with self.log_path.open("a", encoding="utf-8") as file:
                 file.write(json.dumps(entry) + "\n")
+
+    def read_state(self) -> list[float]:
+        observation = self.robot.get_observation()
+        return [float(observation[key]) for key in KEYS]
+
+    def home(
+        self,
+        target: list[float],
+        arm_speed: float = 15.0,
+        gripper_speed: float = 30.0,
+        settle: float = 1.0,
+        arm_tolerance: float = 8.0,
+        gripper_tolerance: float = 15.0,
+    ) -> str | None:
+        """Drive slowly to `target` before the first plan; return what went wrong, or None.
+
+        The move talks to the robot directly: it is neither part of the model's history nor of the
+        recorded ticks. Every tick checks that the arm follows (lag within arm_jump / gripper_jump). If
+        it does not, for example because it is blocked, the arm is told to hold where it is and the move
+        stops. A single garbled position reply must neither stop nor steer the arm, so a lag counts
+        only when a second read confirms it. In dry-run the move is only printed.
+        """
+        start = self.read_state()
+        path = home_path(start, target, arm_speed, gripper_speed, self.fps)
+        seconds = len(path) / self.fps
+        widest = max(
+            (name for name in JOINT_NAMES if name != "gripper"),
+            key=lambda name: abs(target[JOINT_NAMES.index(name)] - start[JOINT_NAMES.index(name)]),
+        )
+        index = JOINT_NAMES.index(widest)
+        print(
+            f"Home: {[round(v, 1) for v in start]} -> {[round(v, 1) for v in target]}, "
+            f"{seconds:.1f} s (largest move {widest} {target[index] - start[index]:+.1f} deg)",
+            flush=True,
+        )
+        entry = {"from": start, "to": target, "seconds": seconds, "executed": self.execute}
+        if not self.execute:
+            print("Home skipped in dry-run: the arm is not moved.", flush=True)
+            self.record_plan(time=time.time(), home=entry)
+            self.log(time=time.time(), home=entry)
+            return None
+
+        problem = None
+        begin = time.perf_counter()
+        for step, command in enumerate(path):
+            sent = self.robot.send_action(dict(zip(KEYS, command, strict=True)))
+            self.last_command = [float(sent[key]) for key in KEYS]
+            precise_sleep(max(0.0, begin + (step + 1) / self.fps - time.perf_counter()))
+            measured = self.read_state()
+            if jump(measured, self.last_command, self.arm_jump, self.gripper_jump) is None:
+                continue
+            again = self.read_state()
+            lag = jump(again, self.last_command, self.arm_jump, self.gripper_jump)
+            if lag is None:
+                continue  # the first reply was garbled
+            if jump(again, measured, 2.0, 2.0) is None:  # two agreeing reads: the arm really is there
+                held = self.robot.send_action(dict(zip(KEYS, again, strict=True)))
+                self.last_command = [float(held[key]) for key in KEYS]
+            problem = f"home stopped at step {step + 1} of {len(path)}, the arm does not follow: {lag}"
+            break
+        if problem is None:
+            precise_sleep(settle)
+            reached = self.read_state()
+            entry["reached"] = reached
+            for name, value, goal in zip(JOINT_NAMES, reached, target, strict=True):
+                tolerance = gripper_tolerance if name == "gripper" else arm_tolerance
+                if abs(value - goal) > tolerance:
+                    problem = (
+                        f"home not reached: {name} at {value:.1f}, target {goal:.1f} (tolerance {tolerance:g})"
+                    )
+                    break
+            else:
+                print(f"Home reached: {[round(v, 1) for v in reached]}", flush=True)
+        entry["problem"] = problem
+        self.record_plan(time=time.time(), home=entry)
+        self.log(time=time.time(), home=entry)
+        return problem
 
     def run(self, duration: float | None = None) -> str:
         """Plan and execute until something stops the loop; return the reason."""
@@ -436,7 +559,29 @@ def main():
         help="degrees a plan may go beyond the training range before the run stops (default 5)",
     )
     parser.add_argument("--no-range-guard", action="store_true", help="do not check plans against joint limits")
+    parser.add_argument(
+        "--home",
+        action="store_true",
+        help="before the first plan, drive slowly to start_pose from --joint-limits (dry-run: only print)",
+    )
+    parser.add_argument(
+        "--home-pose",
+        help="with --home: own start pose instead, 'pan,lift,elbow,wrist_flex,wrist_roll,gripper'",
+    )
+    parser.add_argument(
+        "--home-speed", type=float, default=15.0, help="peak arm speed of --home in degrees/s (default 15)"
+    )
+    parser.add_argument(
+        "--home-gripper-speed",
+        type=float,
+        default=30.0,
+        help="peak gripper speed of --home in percent points/s (default 30)",
+    )
     args = parser.parse_args()
+    if args.home_pose and not args.home:
+        parser.error("--home-pose needs --home")
+    if args.home_speed <= 0 or args.home_gripper_speed <= 0:
+        parser.error("--home-speed and --home-gripper-speed must be positive")
     if args.fake_robot and (args.config is not None or args.sim is not None):
         parser.error("--fake-robot cannot be combined with --config or --sim")
     if not args.fake_robot and args.config is None and args.sim is None:
@@ -452,6 +597,24 @@ def main():
             )
         else:
             print(f"WARNING: {args.joint_limits} not found, range guard is off", flush=True)
+    home_pose = None
+    if args.home:
+        if args.home_pose:
+            try:
+                home_pose = parse_pose(args.home_pose)
+            except ValueError as exc:
+                parser.error(f"--home-pose: {exc}")
+        elif args.joint_limits.is_file():
+            home_pose = load_start_pose(args.joint_limits)
+        if home_pose is None:
+            parser.error(
+                f"--home needs start_pose in {args.joint_limits} "
+                "(create it with: python cloud/make_joint_limits.py <dataset>) or --home-pose"
+            )
+        if joint_limits:
+            problem = out_of_range([home_pose], joint_limits, 0.0)
+            if problem:
+                parser.error(f"the home pose lies outside the training range: {problem}")
 
     if args.sim:
         cloud_dir = str(Path(__file__).resolve().parent)
@@ -498,6 +661,12 @@ def main():
         print(f"Range guard: {args.joint_limits} +-{args.range_margin:g} deg", flush=True)
     robot.connect()  # the real follower switches torque on and holds its position, also in dry-run
     try:
+        if home_pose is not None:
+            problem = client.home(home_pose, args.home_speed, args.home_gripper_speed)
+            if problem:
+                client.record_plan(time=time.time(), stopped=problem)
+                print("Stopped:", problem)
+                return
         print("Stopped:", client.run(args.duration))
     except KeyboardInterrupt:
         print("Stopped: Ctrl+C")

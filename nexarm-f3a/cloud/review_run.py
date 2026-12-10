@@ -49,6 +49,13 @@ def summarise(ticks: list[dict], plans: list[dict]) -> str:
             f"{plan['plan']:4d}  {plan['latency_s']:6.2f}s  {len(own):5d}  {frozen[0]:12d}  {frozen[1]:12d}  {first}"
         )
     for plan in plans:
+        if "home" in plan:
+            home = plan["home"]
+            outcome = "dry-run, not moved" if not home.get("executed") else home.get("problem") or "reached"
+            lines.append(
+                f"home: {[round(v, 1) for v in home['from']]} -> {[round(v, 1) for v in home['to']]}, "
+                f"{home['seconds']:.1f} s, {outcome}"
+            )
         if "rejected" in plan:
             lines.append(f"plan {plan['plan']} rejected by {plan['rejected']}: {plan['problem']}")
         if "stopped" in plan:

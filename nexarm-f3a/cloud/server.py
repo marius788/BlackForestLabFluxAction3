@@ -7,10 +7,16 @@
 Adopted from mariorch22/lerobot-nexarm (cloud/server.py, Apache-2.0).
 
     python server.py            real model, needs the LeRobot environment from setup_remote.sh
+    python server.py --compile  same, with torch.compile (slower start, faster plans; compare warmup_s)
     uv run server.py --mock     no model: returns the measured state 32 times (local client tests)
 
 The server only listens on 127.0.0.1:8000 and is reached through an SSH tunnel.
 It keeps no state between requests: every plan resets the policy and both processors.
+
+After loading, the server answers a few dummy plans (--warmup-runs) before /health says "ready":
+CUDA kernels, the cuDNN autotuner, the text embedding of --warmup-task and, with --compile, the
+compiled graphs are then ready before the first real plan, which would otherwise hit the client's
+timeout. /health reports how long each warmup plan took; the last one is the steady-state time.
 """
 
 import argparse
@@ -28,6 +34,8 @@ from pydantic import BaseModel, Field
 MODELS = Path(__file__).resolve().parent / "lerobot" / "models"
 POLICY_DIR = MODELS / "flux-3-action-so101"
 ENCODERS_DIR = MODELS / "flux-3-action-base"
+WARMUP_TASK = "move the white pawn two squares forward"
+WARMUP_STATE = [-3.9, 21.6, -12.0, 61.7, -2.7, 36.4]  # a pose inside the chess training range
 
 
 class Frame(BaseModel):
@@ -64,6 +72,15 @@ def pad_frames(frames: list[Frame], n: int) -> list[Frame]:
     return [frames[0]] * (n - len(frames)) + frames
 
 
+def warmup_request(task: str = WARMUP_TASK, n_frames: int = 8) -> PredictRequest:
+    """A plan request with grey 256x256 images, shaped exactly like the client's real requests."""
+    buffer = io.BytesIO()
+    Image.new("RGB", (256, 256), (128, 128, 128)).save(buffer, format="JPEG", quality=90)
+    grey = base64.b64encode(buffer.getvalue()).decode()
+    frame = Frame(image_scene=grey, image_wrist=grey, state=WARMUP_STATE, last_command=WARMUP_STATE)
+    return PredictRequest(task=task, frames=[frame] * n_frames)
+
+
 class MockModel:
     name = "mock"
     n_action_steps = 32
@@ -98,7 +115,9 @@ class SweepModel(MockModel):
 class Flux3Model:
     """The SO-101 checkpoint with its saved processors, loaded as in the LeRobot F3A docs."""
 
-    def __init__(self, adapter: Path | None = None, text_encoder_on_cpu: bool = False):
+    def __init__(
+        self, adapter: Path | None = None, text_encoder_on_cpu: bool = False, compile_model: bool = False
+    ):
         import torch
         from lerobot.policies.factory import make_pre_post_processors
         from lerobot.policies.flux3 import Flux3Config, Flux3Policy
@@ -106,6 +125,9 @@ class Flux3Model:
         self.torch = torch
         config = Flux3Config.from_pretrained(str(POLICY_DIR))
         config.device = "cuda"
+        # torch.compile of the video VAE and the text encoder (at load) and of the DiT forward (lazily,
+        # on the first plan; the warmup in create_app pays for that before the server reports ready).
+        config.compile_model = compile_model
         config.video_vae_id = str(ENCODERS_DIR / "video_vae.safetensors")
         config.text_encoder_id = str(ENCODERS_DIR / "text_encoder")
         # Load weights directly in bfloat16 so 15 GB RAM cloud VMs do not swap-thrash during startup.
@@ -128,7 +150,7 @@ class Flux3Model:
         )
         if text_encoder_on_cpu:  # saves about 8 GiB of VRAM
             self.policy.frozen.text_encoder.cpu()
-        self.name = torch.cuda.get_device_name(0)
+        self.name = torch.cuda.get_device_name(0) + (" (compiled)" if compile_model else "")
         self.n_obs_steps = config.n_obs_steps
         self.n_action_steps = config.n_action_steps
 
@@ -157,26 +179,40 @@ class Flux3Model:
         return commands[0, : self.n_action_steps].float().cpu().tolist()
 
 
-def create_app(load_model) -> FastAPI:
+def create_app(load_model, warmup_runs: int = 2, warmup_task: str = WARMUP_TASK) -> FastAPI:
     app = FastAPI(title="NexArm F3A inference")
-    state = {"status": "loading", "model": None, "error": None}
+    state = {"status": "loading", "model": None, "error": None, "warmup_s": []}
     lock = threading.Lock()  # one GPU, one robot: one prediction at a time
 
     def load():
         try:
-            state["model"] = load_model()
+            model = load_model()
+            state["model"], state["status"] = model, "warmup"
+            request = warmup_request(warmup_task, getattr(model, "n_obs_steps", 8))
+            for run in range(warmup_runs):
+                start = time.perf_counter()
+                with lock:
+                    model.predict(request)
+                state["warmup_s"].append(round(time.perf_counter() - start, 3))
+                print(f"warmup plan {run + 1}/{warmup_runs}: {state['warmup_s'][-1]:.2f} s", flush=True)
             state["status"] = "ready"
         except Exception as exc:
             state["status"], state["error"] = "error", f"{type(exc).__name__}: {exc}"
             raise
 
-    # Load in the background so /health answers while the weights are loading (about 80 s).
+    # Load in the background so /health answers while the weights are loading (about 80 s) and
+    # while the warmup plans run (with --compile a few minutes for the first one).
     threading.Thread(target=load, daemon=True).start()
 
     @app.get("/health")
     def health():
         model = state["model"]
-        return {"status": state["status"], "model": model.name if model else None, "error": state["error"]}
+        return {
+            "status": state["status"],
+            "model": model.name if model else None,
+            "error": state["error"],
+            "warmup_s": state["warmup_s"],
+        }
 
     @app.post("/predict")
     def predict(request: PredictRequest) -> PredictResponse:
@@ -198,8 +234,28 @@ def main():
     )
     parser.add_argument("--adapter", type=Path, help="LoRA adapter directory (optional)")
     parser.add_argument("--text-encoder-on-cpu", action="store_true")
+    parser.add_argument(
+        "--compile",
+        action="store_true",
+        help="torch.compile VAE, text encoder and DiT (paid for in the warmup)",
+    )
+    parser.add_argument(
+        "--warmup-runs",
+        type=int,
+        default=2,
+        help="dummy plans before /health says ready (default 2, 0 = none)",
+    )
+    parser.add_argument(
+        "--warmup-task", default=WARMUP_TASK, help="task text of the warmup plans (gets cached)"
+    )
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
+    if args.compile and args.text_encoder_on_cpu:
+        # The compiled text encoder would be recompiled for the CPU, which needs a C++ toolchain; with the
+        # per-task text cache it runs once per task anyway, so there is nothing to gain.
+        parser.error("--compile cannot be combined with --text-encoder-on-cpu")
+    if args.warmup_runs < 0:
+        parser.error("--warmup-runs must be >= 0")
     import uvicorn
 
     if args.mock or args.mock_sweep:
@@ -207,9 +263,10 @@ def main():
     else:
 
         def load_model():
-            return Flux3Model(args.adapter, args.text_encoder_on_cpu)
+            return Flux3Model(args.adapter, args.text_encoder_on_cpu, args.compile)
 
-    uvicorn.run(create_app(load_model), host="127.0.0.1", port=args.port)
+    app = create_app(load_model, warmup_runs=args.warmup_runs, warmup_task=args.warmup_task)
+    uvicorn.run(app, host="127.0.0.1", port=args.port)
 
 
 if __name__ == "__main__":

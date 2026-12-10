@@ -303,7 +303,10 @@ class GalaxyDeployment:
         run: str | None,
         step: int | None = None,
         text_encoder_on_cpu: bool = False,
+        compile_model: bool = False,
     ) -> None:
+        if compile_model and text_encoder_on_cpu:
+            fail("--compile cannot be combined with --text-encoder-on-cpu")
         if run is not None and not re.fullmatch(r"[\w.-]+", run):
             fail(f"run name '{run}' may only contain letters, digits, '.', '_', '-'")
         if adapter is not None and not (adapter / "adapter_config.json").is_file():
@@ -317,6 +320,8 @@ class GalaxyDeployment:
         server_flags: list[str] = []
         if text_encoder_on_cpu:
             server_flags.append("--text-encoder-on-cpu")
+        if compile_model:
+            server_flags.append("--compile")
 
         if run is not None:
             remote = f"{self.remote_dir}/lerobot/outputs/{run}/checkpoints/{checkpoint(step)}/pretrained_model"
@@ -353,7 +358,12 @@ class GalaxyDeployment:
         )
         try:
             deadline = time.monotonic() + 15 * 60
+            shown = None
             while (health := api_health(local_port) or {}).get("status") != "ready":
+                if health.get("status") not in (None, shown):
+                    shown = health["status"]
+                    note = " (dummy plans; with --compile the first one takes minutes)" if shown == "warmup" else ""
+                    print(f"  server: {shown}{note}")
                 if health.get("status") == "error":
                     fail(f"model failed to load: {health['error']} (see {self.remote_dir}/server.log)")
                 if tunnel.poll() is not None:
@@ -362,6 +372,9 @@ class GalaxyDeployment:
                     fail(f"model did not become ready; see {self.remote_dir}/server.log on the instance")
                 time.sleep(5)
             print(f"\nREADY on {health['model']}")
+            if health.get("warmup_s"):
+                times = ", ".join(f"{seconds:.2f} s" for seconds in health["warmup_s"])
+                print(f"Warmup plans: {times} (the last one is the steady-state server time)")
             print(f"API: http://127.0.0.1:{local_port}  (docs: /docs, health: /health)")
             print(
                 "IMPORTANT: Ctrl+C closes ONLY the SSH tunnel. "
@@ -474,6 +487,9 @@ def main():
     p_up.add_argument("--adapter-run", help="serve the adapter of an existing run on the instance")
     p_up.add_argument("--step", type=int, help="with --adapter-run: checkpoint step to serve")
     p_up.add_argument("--text-encoder-on-cpu", action="store_true", help="save ~8 GiB VRAM on 32 GB GPUs")
+    p_up.add_argument(
+        "--compile", action="store_true", help="torch.compile the model; the server warms it up before ready"
+    )
 
     p_train = sub.add_parser("train", help="upload dataset and start LoRA training in tmux")
     p_train.add_argument("--dataset", type=Path, required=True, help="local LeRobot dataset directory")
@@ -513,6 +529,7 @@ def main():
             args.adapter_run,
             args.step,
             text_encoder_on_cpu=args.text_encoder_on_cpu,
+            compile_model=args.compile,
         )
     elif args.command == "train":
         deployment.train(args.dataset, args.run, args.steps, args.resume, args.batch_size)

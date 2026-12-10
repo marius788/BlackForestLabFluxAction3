@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -238,6 +239,118 @@ def test_make_joint_limits_unions_action_and_state():
     }
     ranges = make.joint_ranges(stats, ["shoulder_pan.pos", "gripper.pos"])
     assert ranges == {"shoulder_pan": [-11.7, 1.6], "gripper": [0.5, 6.0]}
+
+
+def test_make_joint_limits_start_pose_is_median_of_first_frames(tmp_path):
+    pd = pytest.importorskip("pandas")
+    make = load_module("make_joint_limits")
+    assert make.start_pose([[0.0, 10.0], [2.0, 30.0], [100.0, 20.0]]) == [2.0, 20.0]  # one odd episode
+
+    chunk = tmp_path / "data" / "chunk-000"
+    chunk.mkdir(parents=True)
+    rows = [  # unsorted on purpose: frame 0 of episode 1 comes after its frame 1
+        {"episode_index": 0, "frame_index": 0, "observation.state": [1.0, 2.0]},
+        {"episode_index": 0, "frame_index": 1, "observation.state": [9.0, 9.0]},
+        {"episode_index": 1, "frame_index": 1, "observation.state": [8.0, 8.0]},
+        {"episode_index": 1, "frame_index": 0, "observation.state": [3.0, 4.0]},
+    ]
+    pd.DataFrame(rows).to_parquet(chunk / "file-000.parquet")
+    assert make.first_states(tmp_path) == [[1.0, 2.0], [3.0, 4.0]]
+
+
+START = [-3.6, 20.66, -12.4, 64.7, -4.92, 36.94]  # start_pose of V1SchachBauer_clean
+REST = [-4.6, 106.5, -86.2, -46.9, -15.1, 38.2]  # folded rest pose of the real run on 2026-12-10
+FAST = {"arm_speed": 1500.0, "gripper_speed": 3000.0, "settle": 0.0}  # ~120 ticks at the tests' 1000 Hz
+
+
+def test_home_path_is_slow_smooth_and_ends_exactly_on_target():
+    path = client.home_path(REST, START, arm_speed=15.0, gripper_speed=30.0, fps=30.0)
+    assert path[-1] == START
+    # wrist_flex has the longest way (111.6 deg): half-cosine at 15 deg/s peak -> 111.6 / 15 * pi / 2 s
+    assert len(path) == pytest.approx(111.6 / 15.0 * np.pi / 2 * 30, abs=1)
+    steps = np.diff(np.array([REST, *path]), axis=0)
+    assert np.abs(steps[:, :5]).max() * 30 <= 15.0 + 1e-6  # no arm joint faster than 15 deg/s
+    assert np.abs(steps[:, 5]).max() * 30 <= 30.0 + 1e-6
+    assert np.abs(steps[0]).max() < np.abs(steps[len(steps) // 2]).max() / 10  # starts gently
+    assert client.home_path(START, START) == [START]  # already there: one command that holds
+
+
+def test_parse_and_load_start_pose(tmp_path):
+    assert client.parse_pose("-3.6, 20.7,-12.4,64.7,-4.9,36.9") == [-3.6, 20.7, -12.4, 64.7, -4.9, 36.9]
+    with pytest.raises(ValueError):
+        client.parse_pose("1,2,3")
+    limits = tmp_path / "joint_limits.json"
+    limits.write_text('{"joints": {}}', encoding="utf-8")
+    assert client.load_start_pose(limits) is None
+    pose = dict(zip(client.JOINT_NAMES, START, strict=True))
+    limits.write_text(json.dumps({"joints": {}, "start_pose": dict(reversed(pose.items()))}), encoding="utf-8")
+    assert client.load_start_pose(limits) == START  # JOINT_NAMES order, whatever the file order
+
+
+def test_client_home_moves_outside_the_model_history(tmp_path):
+    robot = DummyRobot(REST)
+    record = tmp_path / "run"
+    c = client.Client(robot, None, "pawn", execute=True, fps=1000.0, record_dir=record)
+    assert c.home(START, **FAST) is None
+    assert robot.sent[-1] == START and len(robot.sent) > 100
+    assert c.last_command == START  # the first frames of the run show the arm holding this command
+    assert len(c.frames) == 0 and c.tick == 0  # not part of the history the model sees
+    entry = json.loads((record / "plans.jsonl").read_text(encoding="utf-8"))["home"]
+    assert entry["reached"] == START and entry["problem"] is None and entry["executed"] is True
+
+
+def test_client_home_dry_run_only_prints(capsys):
+    robot = DummyRobot(REST)
+    c = client.Client(robot, None, "pawn", execute=False, fps=1000.0)
+    assert c.home(START) is None
+    assert robot.sent == [] and c.last_command is None
+    out = capsys.readouterr().out
+    assert "largest move wrist_flex +111.6 deg" in out and "skipped in dry-run" in out
+
+
+def test_client_home_stops_and_holds_when_the_arm_is_blocked():
+    class Blocked(DummyRobot):
+        def send_action(self, action: dict) -> dict:
+            result = super().send_action(action)
+            self.state[1] = max(self.state[1], 80.0)  # shoulder_lift cannot get below 80 deg
+            return result
+
+    robot = Blocked(REST)
+    c = client.Client(robot, None, "pawn", execute=True, fps=1000.0)
+    problem = c.home(START, **FAST)
+    assert problem is not None and "does not follow: shoulder_lift: measured 80.0" in problem
+    assert robot.sent[-1][1] == 80.0  # last command: hold where the arm really is, stop pushing
+    assert robot.sent[-1] == c.last_command
+    full = client.home_path(REST, START, FAST["arm_speed"], FAST["gripper_speed"], 1000.0)
+    assert len(robot.sent) < 0.6 * len(full)  # stopped early (about halfway) instead of finishing the path
+
+
+def test_client_home_ignores_a_single_garbled_reply():
+    class GarbledOnce(DummyRobot):
+        reads = 0
+
+        def get_observation(self) -> dict:
+            self.reads += 1
+            observation = super().get_observation()
+            if self.reads == 50:
+                observation["shoulder_pan.pos"] = 95.0
+            return observation
+
+    robot = GarbledOnce(REST)
+    c = client.Client(robot, None, "pawn", execute=True, fps=1000.0)
+    assert c.home(START, **FAST) is None
+    assert robot.sent[-1] == START and all(abs(command[0]) < 10 for command in robot.sent)
+
+
+def test_client_home_reports_pose_not_reached():
+    class Sagging(DummyRobot):
+        def get_observation(self) -> dict:
+            observation = super().get_observation()
+            observation["shoulder_lift.pos"] -= 9.0  # gravity: 9 deg below the command, within the lag limit
+            return observation
+
+    c = client.Client(Sagging(REST), None, "pawn", execute=True, fps=1000.0)
+    assert c.home(START, **FAST) == "home not reached: shoulder_lift at 11.7, target 20.7 (tolerance 8)"
 
 
 def test_load_follower_uses_user_config_and_port_override():

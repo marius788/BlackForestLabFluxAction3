@@ -52,8 +52,12 @@ python cloud\galaxy.py setup
 # 3. Server in tmux starten & SSH-Tunnel nach http://127.0.0.1:8000 öffnen
 python cloud\galaxy.py up
 # (Mit trainiertem Adapter: python cloud\galaxy.py up --adapter outputs\lora\nexarm_lora\pretrained_model)
+# (Adapter eines Trainingslaufs auf der Instanz: python cloud\galaxy.py up --adapter-run chess_pawn)
 # (Auf 32 GB GPU optional: --text-encoder-on-cpu)
+# (Optional --compile: torch.compile fuer VAE, Text-Encoder und DiT; nicht mit --text-encoder-on-cpu)
 ```
+
+Bevor `/health` „ready“ meldet, rechnet der Server zwei Dummy-Pläne (Warmup). Mit `--compile` dauert der erste davon einige Minuten. `galaxy.py up` zeigt danach die Warmup-Zeiten an, z. B. `Warmup plans: 95.20 s, 1.31 s`. Die letzte Zahl ist die Rechenzeit pro Plan im Dauerbetrieb. So lässt sich `--compile` direkt mit einem Start ohne `--compile` vergleichen (vorher ~1,8 s auf der A100). Ob es schneller ist, ist noch nicht gemessen. Wenn der Compile fehlschlägt, bricht `galaxy.py up` mit dem Fehler aus `/health` ab. Dann `up` ohne `--compile` erneut starten.
 
 In einem zweiten Fenster (`shell.cmd` oder Doppelklick auf die `.cmd`-Launcher):
 
@@ -67,6 +71,10 @@ python cloud\client.py --fake-robot --task "put the small box on top of the big 
 # 6. Echte Bewegung (erst nach erfolgreichem Dry-Run & gesetzten Limits!)
 8-inference-execute.cmd
 ```
+
+**Startpose (`--home`, in beiden Launchern aktiv):** Vor dem ersten Plan fährt der Client den Arm langsam (Spitze 15 °/s, Greifer 30 %/s, Halbkosinus-Profil) in die Trainings-Startpose. Das ist `start_pose` in `config\joint_limits.json`: der Median der ersten Frames aller Trainings-Episoden, erzeugt von `python cloud\make_joint_limits.py <Datensatz-Ordner>`. Danach prüft er, ob die Pose erreicht wurde (±8°, Greifer ±15). Folgt der Arm unterwegs nicht (Abweichung > `--arm-jump`, von einer zweiten Messung bestätigt), hält er an der gemessenen Position an und der Lauf endet. Im Dry-Run wird die Fahrt nur angezeigt. Eigene Pose: `--home-pose "pan,lift,elbow,wrist_flex,wrist_roll,gripper"`. Tempo: `--home-speed`, `--home-gripper-speed`. Die Fahrt gehört nicht zur Bild-Historie des Modells. `review_run.py` zeigt sie als `home:`-Zeile an.
+
+Hintergrund: Starts außerhalb des Trainingsbereichs (z. B. aus der eingeklappten Ruhepose) stoppt der Range-Guard sofort, und das Modell hat für solche Posen keine Demonstrationen.
 
 ### LoRA-Training auf deinen Aufnahmen & Offline-Auswertung
 
