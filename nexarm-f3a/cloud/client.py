@@ -14,6 +14,11 @@ Without --execute nothing is sent to the arm: plans are only requested, checked 
 Loop: observe -> ask the server for 32 commands -> check the full plan -> send them at 30 Hz
 while recording every tick -> repeat with the last 8 ticks as history. While the server is
 planning, no command is sent and the arm holds its position.
+
+Every run is recorded to outputs/runs/<time>_<mode>/ (switch off with --no-record):
+ticks/<tick>_scene.jpg and _wrist.jpg are the exact 256x256 images the model receives, ticks.jsonl
+holds the arm state per tick and flags repeated camera images, plans.jsonl holds all 32 commands
+of every plan and the 8 ticks the model saw. Review a run with cloud/review_run.py.
 """
 
 import argparse
@@ -50,6 +55,34 @@ def jump(state: list[float], command: list[float], arm_limit: float, gripper_lim
         limit = gripper_limit if name == "gripper" else arm_limit
         if abs(target - measured) > limit:
             return f"{name}: measured {measured:.1f}, commanded {target:.1f} (limit {limit:g})"
+    return None
+
+
+def load_joint_limits(path: Path) -> dict[str, tuple[float, float]]:
+    """Joint ranges of the training data as written by cloud/make_joint_limits.py."""
+    joints = json.loads(path.read_text(encoding="utf-8"))["joints"]
+    return {name: (float(low), float(high)) for name, (low, high) in joints.items()}
+
+
+def out_of_range(
+    commands: list[list[float]], limits: dict[str, tuple[float, float]], margin: float
+) -> str | None:
+    """Describe the first arm command outside the training range plus margin, if any.
+
+    The jump guards only limit how fast the arm moves; a plan can still creep, a few degrees per
+    plan, into poses the model never saw and where it may hit itself. The gripper is not checked:
+    closing it fully is harmless and the plugin clips it to the calibrated range.
+    """
+    for step, command in enumerate(commands):
+        for name, target in zip(JOINT_NAMES, command, strict=True):
+            if name == "gripper" or name not in limits:
+                continue
+            low, high = limits[name]
+            if target < low - margin or target > high + margin:
+                return (
+                    f"step {step} {name}: target {target:.1f} outside training range "
+                    f"{low:.1f}..{high:.1f} (+-{margin:g})"
+                )
     return None
 
 
@@ -140,7 +173,11 @@ class Client:
         chunk_gripper_span: float = 60.0,
         jpeg_quality: int = 90,
         log_path: Path | None = None,
+        record_dir: Path | None = None,
+        joint_limits: dict[str, tuple[float, float]] | None = None,
+        range_margin: float = 5.0,
     ):
+        self.joint_limits, self.range_margin = joint_limits, range_margin
         self.robot, self.predict, self.task, self.execute = robot, predict, task, execute
         self.fps, self.arm_jump, self.gripper_jump = fps, arm_jump, gripper_jump
         self.step_arm_jump, self.step_gripper_jump = step_arm_jump, step_gripper_jump
@@ -149,20 +186,57 @@ class Client:
         self.log_path = log_path
         self.frames = collections.deque(maxlen=HISTORY)  # the newest ticks, oldest first
         self.last_command = None  # what was really sent to the arm; stays None in dry-run
+        # Optional run recording: every tick's camera images (exactly the JPEGs the model gets),
+        # arm state and the full plans. Ticks are buffered in memory while the arm moves and only
+        # written while waiting for the server, so the 30 Hz loop is not slowed down.
+        self.record_dir = record_dir
+        self.tick = 0
+        self.plan = 0  # plan whose commands are being sent; 0 before the first plan
+        self.frame_ticks = collections.deque(maxlen=HISTORY)  # tick numbers of self.frames
+        self.pending_ticks: list[dict] = []
+        self.previous_images: dict[str, str] = {}
+        if record_dir is not None:
+            (record_dir / "ticks").mkdir(parents=True, exist_ok=True)
 
     def observe(self) -> list[float]:
         """Read the arm and both cameras and remember this tick for the next plan."""
         observation = self.robot.get_observation()
         state = [float(observation[key]) for key in KEYS]
-        self.frames.append(
-            {
-                "image_scene": encode_image(observation["scene"], self.jpeg_quality),
-                "image_wrist": encode_image(observation["wrist"], self.jpeg_quality),
-                "state": state,
-                "last_command": self.last_command,
-            }
-        )
+        frame = {
+            "image_scene": encode_image(observation["scene"], self.jpeg_quality),
+            "image_wrist": encode_image(observation["wrist"], self.jpeg_quality),
+            "state": state,
+            "last_command": self.last_command,
+        }
+        self.frames.append(frame)
+        self.tick += 1
+        self.frame_ticks.append(self.tick)
+        if self.record_dir is not None:
+            self.pending_ticks.append({"tick": self.tick, "time": time.time(), "plan": self.plan, **frame})
         return state
+
+    def flush_recording(self) -> None:
+        """Write buffered ticks to record_dir: one JPEG per camera and one line in ticks.jsonl."""
+        if self.record_dir is None or not self.pending_ticks:
+            return
+        with (self.record_dir / "ticks.jsonl").open("a", encoding="utf-8") as lines:
+            for entry in self.pending_ticks:
+                row = {key: entry[key] for key in ("tick", "time", "plan", "state", "last_command")}
+                for camera in ("scene", "wrist"):
+                    encoded = entry[f"image_{camera}"]
+                    name = f"ticks/{entry['tick']:06d}_{camera}.jpg"
+                    (self.record_dir / name).write_bytes(base64.b64decode(encoded))
+                    row[camera] = name
+                    # A repeated image means the camera delivered no new frame for this tick.
+                    row[f"{camera}_repeat"] = self.previous_images.get(camera) == encoded
+                    self.previous_images[camera] = encoded
+                lines.write(json.dumps(row) + "\n")
+        self.pending_ticks.clear()
+
+    def record_plan(self, **entry) -> None:
+        if self.record_dir is not None:
+            with (self.record_dir / "plans.jsonl").open("a", encoding="utf-8") as file:
+                file.write(json.dumps(entry) + "\n")
 
     def log(self, **entry):
         if self.log_path is not None:
@@ -171,10 +245,20 @@ class Client:
 
     def run(self, duration: float | None = None) -> str:
         """Plan and execute until something stops the loop; return the reason."""
+        try:
+            reason = self._run(duration)
+        finally:
+            self.flush_recording()  # also after Ctrl+C or an exception
+        self.record_plan(time=time.time(), stopped=reason)
+        return reason
+
+    def _run(self, duration: float | None) -> str:
         end = None if duration is None else time.perf_counter() + duration
         state = self.observe()
         plan = 0
         while end is None or time.perf_counter() < end:
+            self.flush_recording()  # the arm is not moving now; disk writes cannot delay commands
+            seen_ticks = list(self.frame_ticks)
             start = time.perf_counter()
             try:
                 answer = self.predict(self.task, list(self.frames))
@@ -183,6 +267,17 @@ class Client:
             latency = time.perf_counter() - start
             commands = answer["commands"]
             plan += 1
+            self.record_plan(
+                time=time.time(),
+                plan=plan,
+                task=self.task,
+                executed=self.execute,
+                latency_s=latency,
+                server_s=answer.get("seconds"),
+                history_ticks=seen_ticks,
+                state=state,
+                commands=commands,
+            )
             self.log(
                 time=time.time(),
                 plan=plan,
@@ -205,7 +300,28 @@ class Client:
                 self.chunk_gripper_span,
             )
             if problem:
+                self.record_plan(time=time.time(), plan=plan, rejected="jump guard", problem=problem)
                 return f"jump guard rejected plan {plan}: {problem}"
+            if self.joint_limits:
+                problem = out_of_range(commands, self.joint_limits, self.range_margin)
+                if problem:
+                    self.log(time=time.time(), plan=plan, rejected="range guard", problem=problem)
+                    self.record_plan(time=time.time(), plan=plan, rejected="range guard", problem=problem)
+                    return f"range guard rejected plan {plan}: {problem}"
+            self.plan = plan  # ticks from here on belong to this plan
+            # The plan is anchored to `state`; a single garbled position reply can make that state
+            # wrong while all values stay in range, and then the guard above compares the plan with
+            # the same wrong value. Check the first command again against a fresh, independent read.
+            fresh = self.observe()
+            problem = jump(fresh, commands[0], self.arm_jump, self.gripper_jump)
+            if problem:
+                self.log(time=time.time(), plan=plan, rejected="fresh state check", state=state, fresh=fresh)
+                self.record_plan(time=time.time(), plan=plan, rejected="fresh state check", problem=problem, fresh=fresh)
+                return (
+                    f"fresh state check rejected plan {plan}: {problem} "
+                    f"(planned from {[round(v, 1) for v in state]}, arm now at {[round(v, 1) for v in fresh]})"
+                )
+            state = fresh
 
             chunk_start = time.perf_counter()
             done = 0
@@ -301,11 +417,41 @@ def main():
         help="max gripper excursion from measured state across a chunk, 0 disables (default 60)",
     )
     parser.add_argument("--log", type=Path, default=Path("outputs/cloud_client.jsonl"))
+    parser.add_argument(
+        "--record-dir",
+        type=Path,
+        help="where to save camera images, states and full plans (default outputs/runs/<time>_<mode>)",
+    )
+    parser.add_argument("--no-record", action="store_true", help="do not save camera images and plans")
+    parser.add_argument(
+        "--joint-limits",
+        type=Path,
+        default=Path("config/joint_limits.json"),
+        help="training joint ranges for the range guard (create with cloud/make_joint_limits.py)",
+    )
+    parser.add_argument(
+        "--range-margin",
+        type=float,
+        default=5.0,
+        help="degrees a plan may go beyond the training range before the run stops (default 5)",
+    )
+    parser.add_argument("--no-range-guard", action="store_true", help="do not check plans against joint limits")
     args = parser.parse_args()
     if args.fake_robot and (args.config is not None or args.sim is not None):
         parser.error("--fake-robot cannot be combined with --config or --sim")
     if not args.fake_robot and args.config is None and args.sim is None:
         parser.error("give one of --config, --fake-robot or --sim (optional: --sim with --config)")
+    joint_limits = None
+    if not args.no_range_guard:
+        if args.joint_limits.is_file():
+            joint_limits = load_joint_limits(args.joint_limits)
+        elif args.execute and not args.fake_robot and not args.sim:
+            parser.error(
+                f"{args.joint_limits} is missing, so plans cannot be checked against the training range. "
+                "Create it with: python cloud/make_joint_limits.py <dataset> (or pass --no-range-guard)"
+            )
+        else:
+            print(f"WARNING: {args.joint_limits} not found, range guard is off", flush=True)
 
     if args.sim:
         cloud_dir = str(Path(__file__).resolve().parent)
@@ -317,6 +463,16 @@ def main():
     else:
         robot = FakeRobot() if args.fake_robot else load_follower(args.config, port=args.port)
     args.log.parent.mkdir(parents=True, exist_ok=True)
+    record_dir = None
+    if not args.no_record:
+        mode = "execute" if args.execute else "fake" if args.fake_robot else "sim" if args.sim else "dryrun"
+        record_dir = args.record_dir or Path("outputs/runs") / f"{time.strftime('%Y%m%d_%H%M%S')}_{mode}"
+        record_dir.mkdir(parents=True, exist_ok=True)
+        settings = {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()}
+        (record_dir / "run.json").write_text(
+            json.dumps({"started": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": mode, **settings}, indent=2),
+            encoding="utf-8",
+        )
     client = Client(
         robot,
         http_predict(args.url, args.timeout),
@@ -329,10 +485,17 @@ def main():
         chunk_arm_span=args.chunk_arm_span,
         chunk_gripper_span=args.chunk_gripper_span,
         log_path=args.log,
+        record_dir=record_dir,
+        joint_limits=joint_limits,
+        range_margin=args.range_margin,
     )
     print(
         "EXECUTE: commands are sent to the arm." if args.execute else "Dry-run: nothing is sent to the arm."
     )
+    if record_dir is not None:
+        print(f"Recording camera images, states and plans to {record_dir}", flush=True)
+    if joint_limits is not None:
+        print(f"Range guard: {args.joint_limits} +-{args.range_margin:g} deg", flush=True)
     robot.connect()  # the real follower switches torque on and holds its position, also in dry-run
     try:
         print("Stopped:", client.run(args.duration))

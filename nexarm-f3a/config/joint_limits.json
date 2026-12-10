@@ -1,0 +1,32 @@
+{
+  "source": "H:\\Meine Ablage\\01_STUDIUM_HKA\\03_WS_26_27_Shenzhen\\Reinforcement_Learning\\FluxAction\\lerobot\\local\\V1SchachBauer_clean",
+  "episodes": 9,
+  "created": "2026-12-10 16:43:26",
+  "note": "min/max of action and observation.state; cloud/client.py adds --range-margin",
+  "joints": {
+    "shoulder_pan": [
+      -11.69,
+      1.58
+    ],
+    "shoulder_lift": [
+      -31.65,
+      35.96
+    ],
+    "elbow_flex": [
+      -56.26,
+      22.24
+    ],
+    "wrist_flex": [
+      8.79,
+      86.15
+    ],
+    "wrist_roll": [
+      -9.49,
+      6.07
+    ],
+    "gripper": [
+      23.08,
+      99.76
+    ]
+  }
+}

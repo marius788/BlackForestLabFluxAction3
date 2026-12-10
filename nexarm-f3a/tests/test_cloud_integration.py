@@ -115,6 +115,131 @@ def test_client_dry_run_and_execute_history(tmp_path):
     assert log_file.is_file()
 
 
+def test_client_rejects_plan_anchored_to_garbled_state(tmp_path):
+    # Seen on the real arm (2026-12-10): the first position reply after connect was garbled but
+    # in range, so the plan started there and the normal guard compared it with the same value.
+    real = [-4.6, 106.5, -86.2, -46.9, -15.2, 38.2]
+    garbled = [-49.1, -14.8, -21.4, -2.3, 95.1, 0.0]
+
+    class GarbledFirstRead(DummyRobot):
+        def __init__(self):
+            super().__init__(real)
+            self.reads = 0
+
+        def get_observation(self) -> dict:
+            self.reads += 1
+            observation = super().get_observation()
+            if self.reads == 1:
+                observation.update(zip(client.KEYS, garbled, strict=True))
+            return observation
+
+    robot = GarbledFirstRead()
+
+    def predict(task, frames):  # the model follows the state it was given
+        return {"commands": [list(frames[-1]["state"])] * 32, "seconds": 0.1}
+
+    log_file = tmp_path / "client.jsonl"
+    c = client.Client(robot, predict, "pawn", execute=True, fps=1000.0, log_path=log_file)
+    reason = c.run(duration=5.0)
+    assert reason.startswith("fresh state check rejected plan 1: shoulder_pan")
+    assert robot.sent == []
+    assert "fresh state check" in log_file.read_text(encoding="utf-8")
+
+
+def test_client_executes_when_fresh_state_agrees():
+    robot = DummyRobot([-4.6, 106.5, -86.2, -46.9, -15.2, 38.2])
+    calls = 0
+
+    def predict(task, frames):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("stop")
+        return {"commands": [list(frames[-1]["state"])] * 32, "seconds": 0.1}
+
+    c = client.Client(robot, predict, "pawn", execute=True, fps=1000.0)
+    assert c.run() == "server: stop"
+    assert len(robot.sent) == 32
+
+
+def test_client_records_camera_images_states_and_plans(tmp_path):
+    import json
+
+    robot = DummyRobot()
+    calls = 0
+
+    def predict(task, frames):
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            raise OSError("stop")
+        pan = frames[-1]["state"][0]  # continue smoothly from the current pose
+        return {"commands": [[pan + 0.5 * i, 0.0, 0.0, 0.0, 0.0, 50.0] for i in range(1, 33)], "seconds": 0.1}
+
+    record = tmp_path / "run"
+    c = client.Client(robot, predict, "pawn", execute=True, fps=1000.0, record_dir=record)
+    assert c.run() == "server: stop"
+
+    ticks = [json.loads(line) for line in (record / "ticks.jsonl").read_text(encoding="utf-8").splitlines()]
+    # 1 initial tick, then per executed plan 1 fresh-state tick and 32 ticks while sending
+    assert len(ticks) == 1 + 2 * 33
+    assert [t["tick"] for t in ticks] == list(range(1, len(ticks) + 1))
+    assert {t["plan"] for t in ticks} == {0, 1, 2}
+    for t in ticks:
+        for camera in ("scene", "wrist"):
+            image = (record / t[camera]).read_bytes()
+            assert image[:2] == b"\xff\xd8"  # a JPEG, exactly what was sent to the server
+    assert ticks[0]["scene_repeat"] is False and ticks[1]["scene_repeat"] is True  # constant grey image
+
+    plans = [json.loads(line) for line in (record / "plans.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [p.get("plan") for p in plans[:2]] == [1, 2]
+    assert len(plans[0]["commands"]) == 32 and plans[0]["history_ticks"] == [1]
+    assert len(plans[1]["history_ticks"]) == client.HISTORY
+    assert plans[1]["history_ticks"][-1] == ticks[33]["tick"]
+    assert plans[-1]["stopped"] == "server: stop"
+
+
+LIMITS = {"shoulder_pan": (-11.7, 1.6), "shoulder_lift": (-31.6, 36.0), "elbow_flex": (-56.3, 22.2),
+          "wrist_flex": (8.8, 86.2), "wrist_roll": (-9.5, 6.1), "gripper": (23.1, 99.8)}
+
+
+def test_out_of_range_checks_every_step_but_not_the_gripper():
+    inside = [-3.6, 20.7, -12.4, 64.7, -4.9, 36.9]
+    assert client.out_of_range([inside] * 32, LIMITS, 5.0) is None
+    closed = inside[:5] + [0.0]  # fully closed gripper is below the training range but harmless
+    assert client.out_of_range([closed] * 32, LIMITS, 5.0) is None
+    # Plan 27 of the real run on 2026-12-10 bent the elbow to -62.2 shortly before the arm hit itself.
+    creeping = [inside[:2] + [-56.0 - 0.2 * step] + inside[3:] for step in range(32)]
+    problem = client.out_of_range(creeping, LIMITS, 5.0)
+    assert problem is not None and problem.startswith("step 27 elbow_flex: target -61.4")
+    assert client.out_of_range(creeping, LIMITS, 10.0) is None
+
+
+def test_client_range_guard_stops_before_sending(tmp_path):
+    robot = DummyRobot([-16.6, 65.2, -60.0, 9.4, -11.8, 46.9])  # far outside the training range
+
+    def predict(task, frames):
+        return {"commands": [list(frames[-1]["state"])] * 32, "seconds": 0.1}
+
+    log_file = tmp_path / "client.jsonl"
+    c = client.Client(robot, predict, "pawn", execute=True, fps=1000.0, log_path=log_file, joint_limits=LIMITS)
+    reason = c.run(duration=5.0)
+    # pan -16.6 is just inside -11.7 - 5; the upright shoulder (65.2 > 36.0 + 5) is the first violation
+    assert reason.startswith("range guard rejected plan 1: step 0 shoulder_lift: target 65.2")
+    assert robot.sent == []
+    assert "range guard" in log_file.read_text(encoding="utf-8")
+
+
+def test_make_joint_limits_unions_action_and_state():
+    make = load_module("make_joint_limits")
+    stats = {
+        "action": {"min": [-11.7, 1.0], "max": [1.6, 5.0]},
+        "observation.state": {"min": [-11.3, 0.5], "max": [1.2, 6.0]},
+    }
+    ranges = make.joint_ranges(stats, ["shoulder_pan.pos", "gripper.pos"])
+    assert ranges == {"shoulder_pan": [-11.7, 1.6], "gripper": [0.5, 6.0]}
+
+
 def test_load_follower_uses_user_config_and_port_override():
     robot = client.load_follower(NEXARM_F3A / "config" / "inference.yaml", port="COM99")
     assert robot.config.port == "COM99"
