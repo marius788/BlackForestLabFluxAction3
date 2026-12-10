@@ -368,36 +368,39 @@ def segment_arm_scene(frames: list[np.ndarray]) -> list[np.ndarray]:
 def segment_arm_wrist(frames: list[np.ndarray]) -> list[np.ndarray]:
     """Segment the black gripper jaws + servo housing in the wrist camera.
 
-    The gripper jaws & wrist servo are jet-black (V < 42, low saturation) in the lower half
-    of the frame (y >= 220) and form large connected components anchored to the bottom edge.
+    Uses RGB chroma (max - min) instead of HSV saturation (which explodes at V ~ 0)
+    so pitch-black pixels with minor sensor noise stay intact and lit matte-black jaws
+    under overhead lighting are retained. Morphological opening precedes connected-component
+    filtering to prevent bleeding into dark chessboard squares, followed by closing to fill
+    internal servo markings.
     """
     h, w = frames[0].shape[:2]
-    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
-    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    y_start = 265
+    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
 
     masks: list[np.ndarray] = []
     for f in frames:
-        hsv = cv2.cvtColor(f, cv2.COLOR_RGB2HSV)
-        sat, val = hsv[..., 1], hsv[..., 2]
+        roi = f[y_start:, :]
+        mx = roi.max(axis=-1)
+        mn = roi.min(axis=-1)
+        chroma = mx - mn
 
         cand = np.zeros((h, w), dtype=np.uint8)
-        roi = (val[220:, :] < 42) & (sat[220:, :] < 110)
-        cand[220:, :] = roi.astype(np.uint8) * 255
-
-        # Open first to sever thin bridges into dark chessboard squares, then close to fill servo markings
+        cand[y_start:, :] = ((mx < 68) & (chroma < 30)).astype(np.uint8) * 255
         cand = cv2.morphologyEx(cand, cv2.MORPH_OPEN, k_open)
-        cand = cv2.morphologyEx(cand, cv2.MORPH_CLOSE, k_close)
 
         num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(cand, connectivity=8)
-        clean = np.zeros((h, w), dtype=bool)
+        clean = np.zeros((h, w), dtype=np.uint8)
         for lbl in range(1, num_labels):
             area = int(stats[lbl, cv2.CC_STAT_AREA])
-            if area < 500:
+            if area < 800:
                 continue
             y_bottom = int(stats[lbl, cv2.CC_STAT_TOP] + stats[lbl, cv2.CC_STAT_HEIGHT])
             if y_bottom >= h - 12:
-                clean |= labels == lbl
-        masks.append(clean)
+                clean[labels == lbl] = 255
+        clean = cv2.morphologyEx(clean, cv2.MORPH_CLOSE, k_close)
+        masks.append(clean > 0)
     return masks
 
 
@@ -424,16 +427,39 @@ def detect_board_inner_corners_7x3(img_rgb: np.ndarray, camera: str) -> tuple[np
         # Crop to the unobstructed middle ranks (3..6) to avoid pieces on ranks 1-2 & 7-8
         x_off, y_off = 305, 65
         roi = gray[y_off:430, x_off:530]
+
+    def _valid_spacing(c: np.ndarray) -> bool:
+        p = c.reshape(3, 7, 2)
+        if camera == "wrist":
+            if abs(float(np.mean(p[-1, :, 1] - p[0, :, 1]))) < abs(float(np.mean(p[-1, :, 0] - p[0, :, 0]))):
+                return False
+            d01 = abs(float(np.mean(p[1, :, 1] - p[0, :, 1])))
+            d12 = abs(float(np.mean(p[2, :, 1] - p[1, :, 1])))
+            if d01 < 8.0 or d12 < 8.0:
+                return False
+            ratio = d01 / d12
+            return 0.55 <= ratio <= 1.8
+        return True
+
     ok, corners = cv2.findChessboardCornersSB(roi, (7, 3))
-    if not ok or corners is None:
+    fallback_corners = corners if (ok and corners is not None) else None
+    if not ok or corners is None or not _valid_spacing(corners):
         ok, corners = cv2.findChessboardCornersSB(roi, (7, 3), flags=cv2.CALIB_CB_NORMALIZE_IMAGE)
-    if (not ok or corners is None) and camera == "wrist":
+        if fallback_corners is None and ok and corners is not None:
+            fallback_corners = corners
+    if (not ok or corners is None or not _valid_spacing(corners)) and camera == "wrist":
         ok, corners = cv2.findChessboardCornersSB(roi, (7, 3), flags=cv2.CALIB_CB_EXHAUSTIVE)
+        if fallback_corners is None and ok and corners is not None:
+            fallback_corners = corners
     if (not ok or corners is None) and camera == "scene":
         x_off, y_off = 0, 0
         ok, corners = cv2.findChessboardCornersSB(gray, (7, 3), flags=cv2.CALIB_CB_NORMALIZE_IMAGE)
-    if not ok or corners is None:
-        return None, None
+        if fallback_corners is None and ok and corners is not None:
+            fallback_corners = corners
+    if not ok or corners is None or not _valid_spacing(corners):
+        if fallback_corners is None:
+            return None, None
+        corners = fallback_corners
     pts = corners.reshape(3, 7, 2) + np.array([[[float(x_off), float(y_off)]]], dtype=np.float32)
 
     if camera == "scene":
@@ -458,9 +484,10 @@ def detect_board_inner_corners_7x3(img_rgb: np.ndarray, camera: str) -> tuple[np
         else:
             r0 = 4 if float(np.mean(pts[1, :, 0])) > 410 else 2
     else:
-        # In wrist image (frame 0): file a->h increases RIGHT (+u), rank increases UP (-v)
+        # In wrist image: file a->h increases RIGHT (+u), rank increases UP (-v)
         if abs(np.mean(pts[-1, :, 1] - pts[0, :, 1])) < abs(np.mean(pts[-1, :, 0] - pts[0, :, 0])):
-            pts = np.transpose(pts, (1, 0, 2))
+            # Detected 7 corners vertically and 3 horizontally (not 7 files x 3 ranks)
+            return None, None
         # Axis 0 should be rank increasing UP (-v)
         if np.mean(pts[-1, :, 1] - pts[0, :, 1]) > 0:
             pts = pts[::-1, :, :]
@@ -468,20 +495,37 @@ def detect_board_inner_corners_7x3(img_rgb: np.ndarray, camera: str) -> tuple[np
         if np.mean(pts[:, -1, 0] - pts[:, 0, 0]) < 0:
             pts = pts[:, ::-1, :]
 
-        # Check polarity around pts[0, 0] (file_f=1, rank_r=r0):
-        # Below-left (+v, -u) is square (f=0, r=r0-1); above-left (-v, -u) is square (f=0, r=r0)
-        c00 = pts[0, 0]
-        dr = (pts[1, 0] - pts[0, 0]) * 0.4  # toward higher rank (-v)
-        df = (pts[0, 1] - pts[0, 0]) * 0.4  # toward higher file (+u)
-        p_below = np.clip((c00 - dr - df).astype(int), [0, 0], [WIDTH - 1, HEIGHT - 1])
-        p_above = np.clip((c00 + dr - df).astype(int), [0, 0], [WIDTH - 1, HEIGHT - 1])
-        v_below = float(gray[p_below[1], p_below[0]])
-        v_above = float(gray[p_above[1], p_above[0]])
+        # Determine r0 parity robustly using the higher-contrast interior row (ri=0 vs ri=1),
+        # making parity immune both to chess pieces on one edge row and to a skipped fold-seam row.
+        # Interior square (ri, fi) has board index (f_sq=fi+1, r_sq=r0+ri); a1=(0,0) is dark,
+        # so (f_sq + r_sq) % 2 == 1 is LIGHT. Thus if (ri+fi)%2 == 0 squares are lighter than
+        # (ri+fi)%2 == 1 squares, (1 + r0) % 2 == 1 -> r0 is EVEN (2 or 4); else ODD (1, 3, 5).
+        best_contrast = -1.0
+        r0_even: bool | None = None
+        for ri in range(2):
+            ev_r, od_r = [], []
+            for fi in range(6):
+                center = 0.25 * (pts[ri, fi] + pts[ri, fi + 1] + pts[ri + 1, fi] + pts[ri + 1, fi + 1])
+                cx_i, cy_i = int(round(float(center[0]))), int(round(float(center[1])))
+                if 2 <= cx_i < WIDTH - 2 and 2 <= cy_i < HEIGHT - 2:
+                    val = float(np.median(gray[cy_i - 2 : cy_i + 3, cx_i - 2 : cx_i + 3]))
+                    if (ri + fi) % 2 == 0:
+                        ev_r.append(val)
+                    else:
+                        od_r.append(val)
+            if ev_r and od_r:
+                m_ev, m_od = float(np.median(ev_r)), float(np.median(od_r))
+                contrast = abs(m_ev - m_od)
+                if contrast > best_contrast:
+                    best_contrast = contrast
+                    r0_even = m_ev > m_od
+        if r0_even is None:
+            return None, None
         y_row0 = float(np.mean(pts[0, :, 1]))
-        if v_below < v_above:
-            r0 = 1 if y_row0 > 170.0 else 3
-        else:
+        if r0_even:
             r0 = 2 if y_row0 > 130.0 else 4
+        else:
+            r0 = 1 if y_row0 > 170.0 else 3
 
     uv = pts.reshape(-1, 2).astype(np.float64)
     grid_fr = np.array([[float(fi + 1), float(r0 + ri)] for ri in range(3) for fi in range(7)], dtype=np.float64)
@@ -537,9 +581,34 @@ def compute_board_reprojection(
     uv_det, grid_fr = detect_board_inner_corners_7x3(real_frame0, camera)
     if uv_det is None or grid_fr is None:
         return {"detected": False, "median_px": None, "mean_px": None, "uv_det": None, "uv_proj": None}
-    pts_3d = board_grid_to_world(grid_fr, cfg["board"])
-    uv_proj = project_world_to_fisheye(pts_3d, cam_pos, cam_xmat, cfg[camera])
-    errs = np.linalg.norm(uv_proj - uv_det, axis=1)
+
+    if camera == "wrist":
+        # A 7x3 subgrid of an 8x8 chessboard is shift-invariant every 2 ranks.
+        # Disambiguate among the 2-3 parity-consistent integer starting ranks r0 in {1..5}
+        # against the 3D board projection (preserving exact parity from square brightness).
+        parity = int(round(float(grid_fr[:, 1].min()))) % 2
+        best_errs: np.ndarray | None = None
+        best_uv_proj: np.ndarray | None = None
+        best_med = float("inf")
+        for r0 in range(1, 6):
+            if r0 % 2 != parity:
+                continue
+            cand_fr = np.array([[float(fi + 1), float(r0 + ri)] for ri in range(3) for fi in range(7)], dtype=np.float64)
+            pts_3d = board_grid_to_world(cand_fr, cfg["board"])
+            cand_proj = project_world_to_fisheye(pts_3d, cam_pos, cam_xmat, cfg[camera])
+            cand_errs = np.linalg.norm(cand_proj - uv_det, axis=1)
+            cand_med = float(np.median(cand_errs))
+            if cand_med < best_med:
+                best_med = cand_med
+                best_errs = cand_errs
+                best_uv_proj = cand_proj
+        assert best_errs is not None and best_uv_proj is not None
+        errs, uv_proj = best_errs, best_uv_proj
+    else:
+        pts_3d = board_grid_to_world(grid_fr, cfg["board"])
+        uv_proj = project_world_to_fisheye(pts_3d, cam_pos, cam_xmat, cfg[camera])
+        errs = np.linalg.norm(uv_proj - uv_det, axis=1)
+
     return {
         "detected": True,
         "n_corners": int(len(errs)),

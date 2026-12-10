@@ -89,6 +89,35 @@ def test_board_world_and_fisheye_projection():
     assert abs(uv[1, 1] - 239.5) < 1.0
 
 
+def test_wrist_board_corner_parity_immune_to_edge_piece():
+    # Synthetic top-down 8x4 checkerboard section (files 0..7, ranks 1..4 -> inner corners r=1..3, odd r0=1)
+    # where a1=(0,0) is dark -> (f+r)%2 == 1 is light.
+    img = np.full((480, 640, 3), 128, dtype=np.uint8)
+    sq = 50
+    x0, y0 = 120, 120
+    # Draw 8 files (x: 0..7) x 4 ranks (r=1..4 from bottom to top, so row 0 at bottom is r=1)
+    for fi in range(8):
+        for ri in range(4):
+            r_board = 1 + ri  # r=1..4
+            is_light = (fi + r_board) % 2 == 1
+            val = 235 if is_light else 20
+            px0 = x0 + fi * sq
+            py1 = y0 + (4 - ri) * sq
+            py0 = py1 - sq
+            img[py0:py1, px0 : px0 + sq] = val
+    # Place a bright white chess piece on the dark bottom-left corner square (fi=0, r=1)
+    # which previously tricked single-corner parity checks.
+    img[y0 + 3 * sq + 5 : y0 + 4 * sq - 5, x0 + 5 : x0 + sq - 5] = 245
+
+    uv, grid_fr = sm.detect_board_inner_corners_7x3(img, "wrist")
+    assert uv is not None and grid_fr is not None
+    assert uv.shape == (21, 2)
+    # Inner corners are at rank lines r=2, 3, 4? Wait: squares drawn are r=1, 2, 3, 4
+    # so the 3 inner rank lines between them are r=2, 3, 4 -> r0=2 (even)!
+    # Check that parity is even (r0 % 2 == 0) despite the bright white piece on (fi=0, r=1).
+    assert int(round(float(grid_fr[:, 1].min()))) % 2 == 0
+
+
 def test_image_quality_5c_pass_and_fail():
     base = {
         "resolution": [640, 480],
