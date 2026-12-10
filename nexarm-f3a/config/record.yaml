@@ -52,8 +52,8 @@ dataset:
   encoder_threads: 2
   push_to_hub: false
 
-# The live viewer is switched on by the launcher only when F3A_VIEWER=1 in _env.cmd. It is off by
-# default: LeRobot writes to the viewer inside the control loop, and a stalled viewer stops the arm.
+# The browser live view (tools/live_view.py) is switched on by the launcher when F3A_VIEWER=1 in
+# _env.cmd. It never blocks the control loop (unlike LeRobot's rerun display, which stopped the arm).
 display_data: false
 play_sounds: true
 

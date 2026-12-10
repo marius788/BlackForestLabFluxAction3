@@ -21,5 +21,5 @@ title NexArm F3A - Datenaufnahme fortsetzen
 echo Setze local/%RESUME_NAME% fort, es fehlen noch %RESUME_MISSING% Episoden.
 echo Pfeil rechts = Episode beenden, Pfeil links = Episode neu aufnehmen, Esc = Aufnahme beenden.
 echo.
-lerobot-record --config_path=config/record.yaml --robot.port=%F3A_FOLLOWER_PORT% --teleop.port=%F3A_LEADER_PORT% --resume=true --dataset.repo_id=local/%RESUME_NAME% "--dataset.root=%RESUME_ROOT%" --dataset.num_episodes=%RESUME_MISSING% %F3A_DISPLAY%
+%F3A_RECORD% --config_path=config/record.yaml --robot.port=%F3A_FOLLOWER_PORT% --teleop.port=%F3A_LEADER_PORT% --resume=true --dataset.repo_id=local/%RESUME_NAME% "--dataset.root=%RESUME_ROOT%" --dataset.num_episodes=%RESUME_MISSING% %F3A_DISPLAY%
 pause

@@ -49,9 +49,14 @@ gespiegelt, stimmt Nullpunkt oder `drive_mode` nicht.
 
 ## Einstellungen
 
-- **COM-Ports, Datensatzname, Zielanzahl:** oben in `_env.cmd` (aktuell Follower `COM10`,
-  Leader `COM15`).
+- **COM-Ports, Datensatzname, Zielanzahl:** oben in `_env.cmd` (aktuell Follower `COM24`,
+  Leader `COM25`). Die CH340-Adapter haben keine Seriennummer: Windows vergibt die COM-Nummer
+  nach dem physischen USB-Port. Follower und Leader deshalb immer in dieselben Hub-Buchsen stecken.
 - **Kameras, Aufgabe, Episodenlänge:** `config\record.yaml` (Kamera 0 = `scene`, 2 = `wrist`).
+- **Live-Ansicht im Browser:** `F3A_VIEWER=1` in `_env.cmd` (Standard). Teleop und Aufnahme laufen dann
+  über `tools\live_view.py`, die Seite `http://127.0.0.1:9890/` öffnet sich von selbst und zeigt
+  beide Kameras, die Gelenkwerte und die Rate der Steuerschleife. Ein langsamer oder geschlossener
+  Browser-Tab kann den Arm nicht anhalten (anders als LeRobots Rerun-Anzeige, die die Schleife blockierte).
 - **Datensätze:** liegen wie bisher auf Google Drive unter `HF_LEROBOT_HOME\local\`.
   Die Kalibrierung liegt lokal in `calibration\`.
 
