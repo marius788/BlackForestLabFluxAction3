@@ -118,6 +118,31 @@ def test_wrist_board_corner_parity_immune_to_edge_piece():
     assert int(round(float(grid_fr[:, 1].min()))) % 2 == 0
 
 
+def test_scene_board_corner_parity_immune_to_edge_piece():
+    # Synthetic scene-oriented 4-rank x 8-file section inside the scene ROI (x in [305,530], y in [65,430]):
+    # In scene view, rank increases RIGHT (+u) and file a->h increases DOWN (+v).
+    # Draw ranks r=3..6 (4 square columns -> 3 inner rank lines r=4,5,6 -> even r0=4) x files 0..7.
+    img = np.full((480, 640, 3), 128, dtype=np.uint8)
+    sq = 38
+    x0, y0 = 330, 80
+    for ri in range(4):
+        r_board = 3 + ri  # r=3..6 -> inner rank lines are r=4, 5, 6 (even r0=4)
+        for fi in range(8):
+            is_light = (fi + r_board) % 2 == 1
+            val = 235 if is_light else 20
+            px0 = x0 + ri * sq
+            py0 = y0 + fi * sq
+            img[py0 : py0 + sq, px0 : px0 + sq] = val
+    # Corrupt the outer corner square (fi=0, r=3, which is light) with a dark piece/shadow
+    # that previously flipped the single-pixel c00 polarity check.
+    img[y0 + 4 : y0 + sq - 4, x0 + 4 : x0 + sq - 4] = 15
+
+    uv, grid_fr = sm.detect_board_inner_corners_7x3(img, "scene")
+    assert uv is not None and grid_fr is not None
+    assert uv.shape == (21, 2)
+    assert int(round(float(grid_fr[:, 1].min()))) % 2 == 0
+
+
 def test_image_quality_5c_pass_and_fail():
     base = {
         "resolution": [640, 480],

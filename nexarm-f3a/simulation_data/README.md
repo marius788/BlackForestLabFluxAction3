@@ -37,8 +37,8 @@ simulation_data/
 │       └── frame_0561_end.png
 ├── 04_rollouts/                    # Einzelne Simulations-Rollouts (sim-test.cmd)
 │   └── sim_rollout.mp4
-└── 05_matched/                     # Endstand nach Swarm-Kalibrierung (alle 9 dekodierten AV1-Episoden)
-    ├── scoreboard.json             # §5A–§5D Auswertung: train_0_5 (26/41), holdout_6_8 (22/40), overall (26/41)
+└── 05_matched/                     # Endstand nach Swarm-Kalibrierung + Wrist-Fix & ISP-Refit (alle 9 dekodierten AV1-Episoden)
+    ├── scoreboard.json             # §5A–§5D Auswertung: train_0_5 (32/41), holdout_6_8 (27/40), overall (30/41)
     ├── episode_000_contact_sheet.png
     ├── episode_000_overlay.png
     └── episode_000_real_vs_sim.mp4
@@ -46,22 +46,22 @@ simulation_data/
 
 ## Erzeugter Sim-Datensatz (LeRobot v3.0, 9 Episoden / 4.683 Frames)
 
-- **Datensatz** `H:\Meine Ablage\01_STUDIUM_HKA\03_WS_26_27_Shenzhen\Reinforcement_Learning\FluxAction\lerobot\local\V1SchachBauer_sim_20261202_225304`
-- **Provenance** `V1SchachBauer_sim_20261202_225304_provenance.json` liegt neben dem Datensatz.
+- **Datensatz** `H:\Meine Ablage\01_STUDIUM_HKA\03_WS_26_27_Shenzhen\Reinforcement_Learning\FluxAction\lerobot\local\V1SchachBauer_sim_20261211_011341`
+- **Provenance** `V1SchachBauer_sim_20261211_011341_provenance.json` liegt neben dem Datensatz.
 - **Hinweis zur Hintergrundtextur (§9):** In `cloud/sim_scene.py` (`_LAB_BACKDROP_JPEG_B64`) wird für die linke Laborwand/Regale der `scene`-Kamera eine **statische** 256×192-Hintergrundtextur verwendet, die einmalig aus dem zeitlichen Median von 64 echten Frames der Trainings-Episoden 0–5 (mit ausmaskiertem/inpaintetem Arm und neutralisiertem Schachbrettbereich) erzeugt wurde. Es werden zu keinem Zeitpunkt echte Pixel pro Frame in die Simulationsausgabe kopiert; die Holdout-Episoden 6–8 wurden für Kalibrierung und Textur nicht verwendet (§5E).
 
 ## Abnahmestand auf Episoden 6–8
 
-Das [Scoreboard](05_matched/scoreboard.json) verzeichnet 22 bestandene, 18 verfehlte und eine übersprungene Prüfung. LeRobot-/AV1-Format, Frame-Anzahl, Timestamps und alle sechs Beleuchtungs- und Artefaktmetriken bestehen. Die Scene-Brettecken erreichen 1,11 px bei maximal 3 px. Bei der Wrist-Kamera meldet der Detektor 240,64 px bei maximal 5 px. Die mediane Arm-Silhouetten-IoU liegt bei 0,708 (Scene) und 0,424 (Wrist) bei einem Ziel von jeweils 0,85.
+Das [Scoreboard](05_matched/scoreboard.json) verzeichnet nach der Wrist-Rekalibrierung (`3fd47ba`), dem Scene-Ecken-Fix und dem Wrist-ISP-Refit auf den Trainingsepisoden 0–5 **27 bestandene, 13 verfehlte und eine übersprungene Prüfung** im Holdout (`train_0_5`: **32/41**, `overall`: **30/41**). LeRobot-/AV1-Format, Frame-Anzahl, Timestamps und die Scene-Brettecken (**1,00 px** im Holdout, **0,85 px** auf Train, **0,99 px** Overall; Ziel ≤ 3 px) bestehen vollständig. Bei der Wrist-Kamera bestehen im Holdout nun 7 der 11 bewerteten ISP-Metriken (`mean_rgb` Δ 1,1, `p5_rgb`, `p95_rgb`, `white_ref_rgb`, `laplacian_var`, `hf_energy`, `av1_bitrate_mbps`; auf Train 0–5 bestehen 10/12 inkl. `p50_rgb`, `saturation_mean` und `temporal_noise_rgb`). Die mediane Arm-Silhouetten-IoU liegt im Holdout bei **0,709** (Scene) und **0,628** (Wrist; Train 0,682, Overall 0,667; Ziel 0,85), der Wrist-Bretteckenfehler bei **39,21 px** im Holdout bzw. **6,76 px** auf Train/Overall (Ziel ≤ 5 px).
 
-Als Nächstes die Zuordnung der Wrist-Brettecken anhand der Trainingsepisoden 0–5 überprüfen und den Kamerafit sowie die Silhouettenmessung dort eingrenzen. Anschließend die verbleibenden ISP-Abweichungen bei Helligkeit, Weißreferenz, Frequenzenergie und Wrist-Rauschen auf 0–5 nachkalibrieren und den dekodierten AV1-Holdout erneut auswerten.
+Verbleibende offene Punkte sind die Arm-Silhouetten-IoU (Geometrie/Segmentierung), `spatial_noise_rgb` und `radial_lum` der Wrist-Kamera sowie die verbleibenden Scene-ISP-Abweichungen (`mean_rgb`, `white_ref_rgb`, `hf_energy`, `radial_lum`).
 
 ## Reproduktionsbefehle (PowerShell 5.1, aus `nexarm-f3a`)
 
 ```powershell
 $driveLocal = 'H:\Meine Ablage\01_STUDIUM_HKA\03_WS_26_27_Shenzhen\Reinforcement_Learning\FluxAction\lerobot\local'
 $realDataset = Join-Path $driveLocal 'V1SchachBauer_clean'
-$simDataset = Join-Path $driveLocal 'V1SchachBauer_sim_20261202_225304'
+$simDataset = Join-Path $driveLocal 'V1SchachBauer_sim_20261211_011341'
 ```
 
 ### 1. Sim-Datensatz exportieren (LeRobot v3.0, SVT-AV1 `crf 30`, deterministischer Seed)
@@ -72,7 +72,7 @@ $simDataset = Join-Path $driveLocal 'V1SchachBauer_sim_20261202_225304'
 
 # Oder direkt über uv:
 uv run --project plugin --with mujoco python cloud\sim_record.py `
-  --dataset "$realDataset" --scene ..\Schach\chess_scene.xml --out-dir "$driveLocal" `
+  --source "$realDataset" --scene ..\Schach\chess_scene.xml --out-dir "$driveLocal" `
   --camera-config config\sim_camera.json --workers 2 --seed 42
 ```
 

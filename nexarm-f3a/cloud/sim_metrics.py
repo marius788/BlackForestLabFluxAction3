@@ -439,7 +439,8 @@ def detect_board_inner_corners_7x3(img_rgb: np.ndarray, camera: str) -> tuple[np
                 return False
             ratio = d01 / d12
             return 0.55 <= ratio <= 1.8
-        return True
+        # Scene: axis 0 (3) must run along rank (+u) and axis 1 (7) along file (+v)
+        return abs(float(np.mean(p[-1, :, 0] - p[0, :, 0]))) >= abs(float(np.mean(p[-1, :, 1] - p[0, :, 1])))
 
     ok, corners = cv2.findChessboardCornersSB(roi, (7, 3))
     fallback_corners = corners if (ok and corners is not None) else None
@@ -465,24 +466,12 @@ def detect_board_inner_corners_7x3(img_rgb: np.ndarray, camera: str) -> tuple[np
     if camera == "scene":
         # In scene image: rank increases to the RIGHT (+u), file a->h increases DOWN (+v)
         if abs(np.mean(pts[-1, :, 0] - pts[0, :, 0])) < abs(np.mean(pts[-1, :, 1] - pts[0, :, 1])):
-            pts = np.transpose(pts, (1, 0, 2))
+            # Detected 7 corners horizontally and 3 vertically (not 3 ranks x 7 files)
+            return None, None
         if np.mean(pts[-1, :, 0] - pts[0, :, 0]) < 0:
             pts = pts[::-1, :, :]
         if np.mean(pts[:, -1, 1] - pts[:, 0, 1]) < 0:
             pts = pts[:, ::-1, :]
-
-        # Determine starting rank line r0 via square polarity (a1 is dark -> (f+r)%2 == 1 is light)
-        c00 = pts[0, 0]
-        du = (pts[1, 0] - pts[0, 0]) * 0.4
-        dv = (pts[0, 1] - pts[0, 0]) * 0.4
-        p_left = np.clip((c00 - du - dv).astype(int), [0, 0], [WIDTH - 1, HEIGHT - 1])
-        p_right = np.clip((c00 + du - dv).astype(int), [0, 0], [WIDTH - 1, HEIGHT - 1])
-        v_left = float(gray[p_left[1], p_left[0]])
-        v_right = float(gray[p_right[1], p_right[0]])
-        if v_left < v_right:
-            r0 = 3
-        else:
-            r0 = 4 if float(np.mean(pts[1, :, 0])) > 410 else 2
     else:
         # In wrist image: file a->h increases RIGHT (+u), rank increases UP (-v)
         if abs(np.mean(pts[-1, :, 1] - pts[0, :, 1])) < abs(np.mean(pts[-1, :, 0] - pts[0, :, 0])):
@@ -495,32 +484,40 @@ def detect_board_inner_corners_7x3(img_rgb: np.ndarray, camera: str) -> tuple[np
         if np.mean(pts[:, -1, 0] - pts[:, 0, 0]) < 0:
             pts = pts[:, ::-1, :]
 
-        # Determine r0 parity robustly using the higher-contrast interior row (ri=0 vs ri=1),
-        # making parity immune both to chess pieces on one edge row and to a skipped fold-seam row.
-        # Interior square (ri, fi) has board index (f_sq=fi+1, r_sq=r0+ri); a1=(0,0) is dark,
-        # so (f_sq + r_sq) % 2 == 1 is LIGHT. Thus if (ri+fi)%2 == 0 squares are lighter than
-        # (ri+fi)%2 == 1 squares, (1 + r0) % 2 == 1 -> r0 is EVEN (2 or 4); else ODD (1, 3, 5).
-        best_contrast = -1.0
-        r0_even: bool | None = None
-        for ri in range(2):
-            ev_r, od_r = [], []
-            for fi in range(6):
-                center = 0.25 * (pts[ri, fi] + pts[ri, fi + 1] + pts[ri + 1, fi] + pts[ri + 1, fi + 1])
-                cx_i, cy_i = int(round(float(center[0]))), int(round(float(center[1])))
-                if 2 <= cx_i < WIDTH - 2 and 2 <= cy_i < HEIGHT - 2:
-                    val = float(np.median(gray[cy_i - 2 : cy_i + 3, cx_i - 2 : cx_i + 3]))
-                    if (ri + fi) % 2 == 0:
-                        ev_r.append(val)
-                    else:
-                        od_r.append(val)
-            if ev_r and od_r:
-                m_ev, m_od = float(np.median(ev_r)), float(np.median(od_r))
-                contrast = abs(m_ev - m_od)
-                if contrast > best_contrast:
-                    best_contrast = contrast
-                    r0_even = m_ev > m_od
-        if r0_even is None:
-            return None, None
+    # Determine r0 parity robustly using the higher-contrast interior row (ri=0 vs ri=1),
+    # making parity immune both to chess pieces on one edge row and to a skipped fold-seam row.
+    # Interior square (ri, fi) has board index (f_sq=fi+1, r_sq=r0+ri); a1=(0,0) is dark,
+    # so (f_sq + r_sq) % 2 == 1 is LIGHT. Thus if (ri+fi)%2 == 0 squares are lighter than
+    # (ri+fi)%2 == 1 squares, (1 + r0) % 2 == 1 -> r0 is EVEN (2 or 4); else ODD (1, 3, 5).
+    best_contrast = -1.0
+    r0_even: bool | None = None
+    for ri in range(2):
+        ev_r, od_r = [], []
+        for fi in range(6):
+            center = 0.25 * (pts[ri, fi] + pts[ri, fi + 1] + pts[ri + 1, fi] + pts[ri + 1, fi + 1])
+            cx_i, cy_i = int(round(float(center[0]))), int(round(float(center[1])))
+            if 2 <= cx_i < WIDTH - 2 and 2 <= cy_i < HEIGHT - 2:
+                val = float(np.median(gray[cy_i - 2 : cy_i + 3, cx_i - 2 : cx_i + 3]))
+                if (ri + fi) % 2 == 0:
+                    ev_r.append(val)
+                else:
+                    od_r.append(val)
+        if ev_r and od_r:
+            m_ev, m_od = float(np.median(ev_r)), float(np.median(od_r))
+            contrast = abs(m_ev - m_od)
+            if contrast > best_contrast:
+                best_contrast = contrast
+                r0_even = m_ev > m_od
+    if r0_even is None:
+        return None, None
+
+    if camera == "scene":
+        x_row1 = float(np.mean(pts[1, :, 0]))
+        if r0_even:
+            r0 = 4 if x_row1 > 410.0 else 2
+        else:
+            r0 = 3
+    else:
         y_row0 = float(np.mean(pts[0, :, 1]))
         if r0_even:
             r0 = 2 if y_row0 > 130.0 else 4
@@ -582,32 +579,27 @@ def compute_board_reprojection(
     if uv_det is None or grid_fr is None:
         return {"detected": False, "median_px": None, "mean_px": None, "uv_det": None, "uv_proj": None}
 
-    if camera == "wrist":
-        # A 7x3 subgrid of an 8x8 chessboard is shift-invariant every 2 ranks.
-        # Disambiguate among the 2-3 parity-consistent integer starting ranks r0 in {1..5}
-        # against the 3D board projection (preserving exact parity from square brightness).
-        parity = int(round(float(grid_fr[:, 1].min()))) % 2
-        best_errs: np.ndarray | None = None
-        best_uv_proj: np.ndarray | None = None
-        best_med = float("inf")
-        for r0 in range(1, 6):
-            if r0 % 2 != parity:
-                continue
-            cand_fr = np.array([[float(fi + 1), float(r0 + ri)] for ri in range(3) for fi in range(7)], dtype=np.float64)
-            pts_3d = board_grid_to_world(cand_fr, cfg["board"])
-            cand_proj = project_world_to_fisheye(pts_3d, cam_pos, cam_xmat, cfg[camera])
-            cand_errs = np.linalg.norm(cand_proj - uv_det, axis=1)
-            cand_med = float(np.median(cand_errs))
-            if cand_med < best_med:
-                best_med = cand_med
-                best_errs = cand_errs
-                best_uv_proj = cand_proj
-        assert best_errs is not None and best_uv_proj is not None
-        errs, uv_proj = best_errs, best_uv_proj
-    else:
-        pts_3d = board_grid_to_world(grid_fr, cfg["board"])
-        uv_proj = project_world_to_fisheye(pts_3d, cam_pos, cam_xmat, cfg[camera])
-        errs = np.linalg.norm(uv_proj - uv_det, axis=1)
+    # A 7x3 subgrid of an 8x8 chessboard is shift-invariant every 2 ranks.
+    # Disambiguate among the 2-3 parity-consistent integer starting ranks r0 in {1..5}
+    # against the 3D board projection (preserving exact parity from square brightness).
+    parity = int(round(float(grid_fr[:, 1].min()))) % 2
+    best_errs: np.ndarray | None = None
+    best_uv_proj: np.ndarray | None = None
+    best_med = float("inf")
+    for r0 in range(1, 6):
+        if r0 % 2 != parity:
+            continue
+        cand_fr = np.array([[float(fi + 1), float(r0 + ri)] for ri in range(3) for fi in range(7)], dtype=np.float64)
+        pts_3d = board_grid_to_world(cand_fr, cfg["board"])
+        cand_proj = project_world_to_fisheye(pts_3d, cam_pos, cam_xmat, cfg[camera])
+        cand_errs = np.linalg.norm(cand_proj - uv_det, axis=1)
+        cand_med = float(np.median(cand_errs))
+        if cand_med < best_med:
+            best_med = cand_med
+            best_errs = cand_errs
+            best_uv_proj = cand_proj
+    assert best_errs is not None and best_uv_proj is not None
+    errs, uv_proj = best_errs, best_uv_proj
 
     return {
         "detected": True,
