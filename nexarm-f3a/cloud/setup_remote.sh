@@ -8,8 +8,15 @@ set -euo pipefail
 
 LEROBOT_COMMIT=2f05d8f64d62a865c368a9fdf0ba3d8423e28035   # same pin as the NexArm plugin
 LEROBOT_GIT_URL="${LEROBOT_GIT_URL:-https://github.com/huggingface/lerobot.git}"
-POLICY_REVISION=c9e13b2aca6a0a472b3ea03fd90cff32d3e85849
+# SO-101 checkpoint revision e2584b26 (2026-10-30, "Use statistics for current LeRobot calibration").
+# Same weights as the first upload c9e13b2a; only the normalization statistics differ. c9e13b2a has the
+# statistics of the old LeRobot calibration (shoulder_lift 85..184 deg). Our plugin reports the current
+# calibration (0 deg in the middle of each joint's range), and Mario12355/nexarm_chess_v2_so101 was
+# converted against exactly these statistics. Checked after the download below.
+POLICY_REVISION=e2584b2698e3b88368854976e354af87ec9893c6
 ENCODER_REVISION=62878e2925e59b7a89ec14463ce89932624c490d
+# state.q01 of shoulder_lift in the revision above; c9e13b2a has 84.814.
+EXPECTED_LIFT_Q01=-99.316
 
 REMOTE_DIR="${REMOTE_DIR:-/workspace}"
 export DEBIAN_FRONTEND=noninteractive
@@ -121,7 +128,7 @@ if [ -n "${HF_ENDPOINT:-}" ] && [ "$HF_ENDPOINT" != "https://huggingface.co" ]; 
 fi
 
 echo "== checking gated Hugging Face access"
-python - <<'EOF'
+python - "$POLICY_REVISION" "$ENCODER_REVISION" <<'EOF'
 import os
 import sys
 from huggingface_hub import HfApi
@@ -131,8 +138,8 @@ if not token:
     sys.exit("ERROR: HF_TOKEN is missing.")
 api = HfApi(token=token)
 for repo_id, rev in [
-    ("black-forest-labs/flux-3-action-so101", "c9e13b2aca6a0a472b3ea03fd90cff32d3e85849"),
-    ("black-forest-labs/flux-3-action-base", "62878e2925e59b7a89ec14463ce89932624c490d"),
+    ("black-forest-labs/flux-3-action-so101", sys.argv[1]),
+    ("black-forest-labs/flux-3-action-base", sys.argv[2]),
 ]:
     try:
         api.model_info(repo_id, revision=rev)
@@ -158,6 +165,36 @@ config = json.load(open("models/flux-3-action-so101/config.json"))
 for key in ("camera_keys", "camera_layout", "fps", "chunk_size", "n_action_steps", "n_obs_steps"):
     print(key, config.get(key))
 assert config["fps"] == 30
+EOF
+
+echo "== checking the normalization statistics of the checkpoint"
+# hf-mirror has been seen to serve another revision than the one asked for, so check what arrived.
+python - "$EXPECTED_LIFT_Q01" <<'EOF'
+import sys
+from safetensors.torch import load_file
+
+from pathlib import Path
+
+model = Path("models/flux-3-action-so101")
+retry = (
+    "Delete models/flux-3-action-so101/policy_* and models/flux-3-action-so101/dataset_statistics.json "
+    "and run the setup again."
+)
+history = load_file(str(model / "policy_preprocessor_step_3_flux3_observation_history_normalizer.safetensors"))
+low = history["state.q01"].tolist()
+print("state.q01:", [round(v, 3) for v in low])
+if abs(low[1] - float(sys.argv[1])) > 0.01:
+    sys.exit(
+        f"ERROR: shoulder_lift state.q01 is {low[1]:.3f}, expected {sys.argv[1]}: these are not the statistics "
+        f"for the current LeRobot calibration (c9e13b2a has 84.814). {retry}"
+    )
+# A file that failed its update check keeps its old content: all processor files must agree.
+for path in sorted(model.glob("policy_*processor_step_*.safetensors")):
+    other = load_file(str(path))
+    for key in ("action.q01", "action.q99"):
+        if key in other and other[key].tolist() != history[key].tolist():
+            sys.exit(f"ERROR: {path.name} has other {key} than the history normalizer (mixed revisions). {retry}")
+print("statistics OK: current LeRobot calibration")
 EOF
 
 tmux kill-session -t f3a 2>/dev/null || true

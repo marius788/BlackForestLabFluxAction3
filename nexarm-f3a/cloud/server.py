@@ -17,11 +17,19 @@ After loading, the server answers a few dummy plans (--warmup-runs) before /heal
 CUDA kernels, the cuDNN autotuner, the text embedding of --warmup-task and, with --compile, the
 compiled graphs are then ready before the first real plan, which would otherwise hit the client's
 timeout. /health reports how long each warmup plan took; the last one is the steady-state time.
+
+Joint frame: the client always sends and receives the arm's own degrees. An adapter trained on a
+dataset converted to SO-101 conventions (meta/so101_mapping.json, see joint_map.py) expects the
+SO-101 frame, so the server converts states and commands at its boundary. It finds the mapping of
+an adapter by itself (so101_mapping.json in the adapter directory, or the training dataset named in
+its train_config.json) and refuses to start when it cannot tell. --joint-map FILE and --no-joint-map
+decide explicitly, e.g. --joint-map for the base checkpoint on the NexArm. /health reports the frame.
 """
 
 import argparse
 import base64
 import io
+import sys
 import threading
 import time
 from pathlib import Path
@@ -30,6 +38,9 @@ import numpy as np
 from fastapi import FastAPI, HTTPException
 from PIL import Image
 from pydantic import BaseModel, Field
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # joint_map.py is uploaded next to this file
+from joint_map import JointMap, find_for_adapter  # noqa: E402
 
 MODELS = Path(__file__).resolve().parent / "lerobot" / "models"
 POLICY_DIR = MODELS / "flux-3-action-so101"
@@ -112,6 +123,58 @@ class SweepModel(MockModel):
         return commands
 
 
+class MappedModel:
+    """Runs a model in its training joint frame while the client stays in the robot frame.
+
+    States and past commands go through joint_map.to_model before the model sees them; the planned
+    commands come back through joint_map.to_robot, clamped to the calibrated robot limits.
+    """
+
+    def __init__(self, model, joint_map: JointMap):
+        self.model, self.joint_map = model, joint_map
+        self.name = model.name
+        self.joint_map_source = joint_map.describe()
+        self.n_obs_steps = getattr(model, "n_obs_steps", 8)
+        self.n_action_steps = getattr(model, "n_action_steps", 32)
+
+    def predict(self, request: PredictRequest) -> list[list[float]]:
+        to_model = self.joint_map.to_model
+        frames = [
+            Frame(
+                image_scene=frame.image_scene,
+                image_wrist=frame.image_wrist,
+                state=to_model(frame.state),
+                last_command=None if frame.last_command is None else to_model(frame.last_command),
+            )
+            for frame in request.frames
+        ]
+        commands = self.model.predict(PredictRequest(task=request.task, frames=frames))
+        return [self.joint_map.to_robot(command) for command in commands]
+
+
+BASE_FRAME_HELP = (
+    "the base SO-101 checkpoint needs an explicit joint frame: --joint-map so101_mapping.json "
+    "(SO-101 frame, right for the NexArm with config/so101_mapping.json) or --no-joint-map (raw robot "
+    "degrees; the SO-101 checkpoint then sees shoulder_lift, elbow_flex and gripper mirrored)"
+)
+
+
+def resolve_joint_map(
+    adapter: Path | None, joint_map: Path | None = None, no_joint_map: bool = False
+) -> tuple[JointMap | None, str]:
+    """Decide the joint frame before the model loads; LookupError if an adapter's frame is unknown."""
+    if joint_map is not None:
+        return JointMap.load(joint_map), f"{joint_map} (--joint-map)"
+    if no_joint_map:
+        return None, "robot frame (--no-joint-map)"
+    if adapter is None:
+        return None, "robot frame (no adapter, no --joint-map)"
+    path, reason = find_for_adapter(adapter)
+    if path is None:
+        return None, reason
+    return JointMap.load(path), f"{path} ({reason})"
+
+
 class Flux3Model:
     """The SO-101 checkpoint with its saved processors, loaded as in the LeRobot F3A docs."""
 
@@ -179,7 +242,10 @@ class Flux3Model:
         return commands[0, : self.n_action_steps].float().cpu().tolist()
 
 
-def create_app(load_model, warmup_runs: int = 2, warmup_task: str = WARMUP_TASK) -> FastAPI:
+def create_app(
+    load_model, warmup_runs: int = 2, warmup_task: str = WARMUP_TASK, joint_frame: str | None = None
+) -> FastAPI:
+    """joint_frame: the mapping description reported by /health from the start (None = robot frame)."""
     app = FastAPI(title="NexArm F3A inference")
     state = {"status": "loading", "model": None, "error": None, "warmup_s": []}
     lock = threading.Lock()  # one GPU, one robot: one prediction at a time
@@ -212,6 +278,11 @@ def create_app(load_model, warmup_runs: int = 2, warmup_task: str = WARMUP_TASK)
             "model": model.name if model else None,
             "error": state["error"],
             "warmup_s": state["warmup_s"],
+            # None: commands and states are in the robot frame; otherwise the mapping in use.
+            # Known before the model has loaded, so a client asking early gets the right frame.
+            "joint_map": joint_frame
+            if joint_frame is not None
+            else (getattr(model, "joint_map_source", None) if model else None),
         }
 
     @app.post("/predict")
@@ -249,6 +320,15 @@ def main():
         "--warmup-task", default=WARMUP_TASK, help="task text of the warmup plans (gets cached)"
     )
     parser.add_argument("--port", type=int, default=8000)
+    frame = parser.add_mutually_exclusive_group()
+    frame.add_argument(
+        "--joint-map",
+        type=Path,
+        help="so101_mapping.json: the model works in that frame, the client keeps the robot frame",
+    )
+    frame.add_argument(
+        "--no-joint-map", action="store_true", help="the model works in the robot frame (no conversion)"
+    )
     args = parser.parse_args()
     if args.compile and args.text_encoder_on_cpu:
         # The compiled text encoder would be recompiled for the CPU, which needs a C++ toolchain; with the
@@ -256,16 +336,36 @@ def main():
         parser.error("--compile cannot be combined with --text-encoder-on-cpu")
     if args.warmup_runs < 0:
         parser.error("--warmup-runs must be >= 0")
+    # Decided before the 80 s model load, so a wrong or unknown frame stops the start right away.
+    mock = args.mock or args.mock_sweep
+    try:
+        if not mock and args.adapter is None and args.joint_map is None and not args.no_joint_map:
+            raise LookupError(BASE_FRAME_HELP)
+        joint_map, frame_note = resolve_joint_map(
+            None if mock else args.adapter, args.joint_map, args.no_joint_map
+        )
+    except (LookupError, ValueError, OSError) as exc:
+        parser.error(str(exc))
+    print(f"joint frame: {frame_note}", flush=True)
     import uvicorn
 
-    if args.mock or args.mock_sweep:
-        load_model = SweepModel if args.mock_sweep else MockModel
-    else:
+    def base_model():
+        if args.mock_sweep:
+            return SweepModel()
+        if args.mock:
+            return MockModel()
+        return Flux3Model(args.adapter, args.text_encoder_on_cpu, args.compile)
 
-        def load_model():
-            return Flux3Model(args.adapter, args.text_encoder_on_cpu, args.compile)
+    def load_model():
+        model = base_model()
+        return MappedModel(model, joint_map) if joint_map is not None else model
 
-    app = create_app(load_model, warmup_runs=args.warmup_runs, warmup_task=args.warmup_task)
+    app = create_app(
+        load_model,
+        warmup_runs=args.warmup_runs,
+        warmup_task=args.warmup_task,
+        joint_frame=joint_map.describe() if joint_map is not None else None,
+    )
     uvicorn.run(app, host="127.0.0.1", port=args.port)
 
 
