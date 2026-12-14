@@ -119,11 +119,18 @@ DEFAULTS: dict = {
 FILES = "abcdefgh"
 
 
-def load_config(path: Path | None = None, *, dataset: str | None = None) -> dict:
+def load_config(path: Path | None = None, *, dataset: str | None = None, _allow_base: bool = True) -> dict:
     path = Path(path) if path is not None else DEFAULT_CONFIG
     cfg = json.loads(json.dumps(DEFAULTS))
     if path.is_file():
         user = json.loads(path.read_text(encoding="utf-8"))
+        if "base_config" in user:
+            base = path.parent / user.pop("base_config")
+            if not _allow_base or not base.is_file():
+                raise ValueError(f"Expected a standalone base config at {base}")
+            # Explicit overrides take precedence over the recording profile.
+            cfg = load_config(base, dataset=dataset, _allow_base=False)
+            dataset = None
         for key, value in user.items():
             if isinstance(value, dict) and isinstance(cfg.get(key), dict):
                 cfg[key].update(value)

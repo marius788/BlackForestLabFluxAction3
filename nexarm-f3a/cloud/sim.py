@@ -316,7 +316,24 @@ class MujocoRobot:
         self.model = build_model(scene, self.camera_cfg)
         self.data = mujoco.MjData(self.model)
         self.video, self.fps = video, fps
-        self.steps = max(1, round(1 / fps / self.model.opt.timestep))  # physics steps per control tick
+        # Preserve the 30 Hz observation clock when refining the contact solver.
+        # Keep the same settling duration across resolutions.
+        base_step = self.model.opt.timestep
+        base_steps = max(1, round(1 / fps / base_step))
+        self.steps = base_steps
+        physics = (self.camera_cfg or {}).get("physics", {})
+        if "servo_kv_scale" in physics:
+            scale = np.asarray(physics["servo_kv_scale"], dtype=float)
+            if scale.shape != (self.model.nu,) or not np.isfinite(scale).all() or np.any(scale <= 0):
+                raise ValueError("servo_kv_scale needs one finite positive value per actuator")
+            # Position actuator bias = -kp * position - kv * velocity.
+            self.model.actuator_biasprm[:, 2] *= scale
+        max_ms = physics.get("max_step_ms")
+        if max_ms is not None:
+            if not math.isfinite(max_ms) or max_ms <= 0:
+                raise ValueError("max_step_ms must be finite and positive")
+            self.steps = max(self.steps, math.ceil(1000 / (fps * max_ms)))
+        self.settle_steps = round(500 * self.steps / base_steps)
         self.model.opt.timestep = (1.0 / fps) / self.steps
         self.qpos = [self.model.joint(name).qposadr[0] for name in JOINTS]
         self.limits = self.model.actuator_ctrlrange.copy()  # actuators are in joint order
@@ -368,7 +385,7 @@ class MujocoRobot:
         self.data.qpos[self.qpos] = start
         self.data.qpos[self.model.joint("left_jaw_slide_joint").qposadr[0]] = start[5]
         self.data.ctrl[:] = start
-        mujoco.mj_step(self.model, self.data, 500)  # let arm and boxes settle
+        mujoco.mj_step(self.model, self.data, self.settle_steps)
 
     def set_initial_pose(self, state: list[float]) -> None:
         """Initialize arm joints and actuator setpoints to Frame 0 state without disturbing pieces."""

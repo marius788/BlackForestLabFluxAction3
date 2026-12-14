@@ -80,7 +80,8 @@ def export_candidates(args, info, mapping, robot, candidates):
     metadata = dict(source_dataset=str(args.source.resolve()), variants=manifest,
                     action_source="simulator_setpoint", state_source="simulated", board=robot.camera_cfg["board"],
                     camera_latency_frames=robot.camera_latency_frames, seed=42,
-                    sim_camera_sha256=record.sha256_file(record.DEFAULT_CAMERA_CONFIG))
+                    physics=robot.camera_cfg.get("physics"),
+                    sim_camera_sha256=record.sha256_file(args.camera_config))
     record.provenance_path_for(target).write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     print(f"Saved {len(manifest)} synthetic episodes to {target.resolve()}")
 
@@ -88,6 +89,7 @@ def export_candidates(args, info, mapping, robot, candidates):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--camera-config", type=Path, default=record.DEFAULT_CAMERA_CONFIG)
     parser.add_argument("--episodes", nargs="+", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--variants", nargs="+", choices=list(VARIANTS), default=list(VARIANTS))
@@ -97,7 +99,7 @@ def main():
     mapping = record.replay_mapping(args.source, info)
     selected = record.parse_episode_selection(args.episodes, episodes.episode_index.tolist())
     robot = MujocoRobot(record.DEFAULT_SCENE, fps=info["fps"], config_path=record.DEFAULT_CONFIG,
-                        camera_config=record.replay_camera_config(args.source),
+                        camera_config=record.replay_camera_config(args.source, args.camera_config),
                         camera_latency_frames=DEFAULT_CAMERA_LATENCY_FRAMES)
     candidates = []
     args.out.mkdir(parents=True, exist_ok=False)

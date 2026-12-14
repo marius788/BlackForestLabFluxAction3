@@ -1,0 +1,10 @@
+{
+  "base_config": "sim_camera.json",
+  "physics": {
+    "cad_housing": true,
+    "cad_pads": true,
+    "compound_pieces": true,
+    "board_friction": 1.0,
+    "mass_g": {"pawn": 12, "knight": 12, "bishop": 12, "rook": 12, "queen": 12, "king": 12}
+  }
+}

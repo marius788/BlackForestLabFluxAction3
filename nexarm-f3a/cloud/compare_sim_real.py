@@ -91,7 +91,9 @@ def main():
     else:
         robot = MujocoRobot(
             args.scene, fps=30, config_path=DEFAULT_CONFIG,
-            camera_config=False if args.raw else replay_camera_config(args.dataset, args.camera_config),
+            camera_config=False if args.raw else replay_camera_config(
+                args.dataset, args.camera_config, drive="state" if args.use_state else "action"
+            ),
             camera_latency_frames=DEFAULT_CAMERA_LATENCY_FRAMES,
         )
         robot.connect()

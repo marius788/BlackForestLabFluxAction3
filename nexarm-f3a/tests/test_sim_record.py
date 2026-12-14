@@ -18,6 +18,7 @@ NEXARM_F3A = Path(__file__).resolve().parents[1]
 CLOUD_DIR = NEXARM_F3A / "cloud"
 REF_DATASET = NEXARM_F3A.parent / "local" / "V1SchachBauer_clean"
 CHESS_SCENE = NEXARM_F3A.parent / "Schach" / "chess_scene.xml"
+DETAIL = NEXARM_F3A / "config" / "sim_camera_detail.json"
 
 
 def _load_sim_record():
@@ -60,6 +61,57 @@ def test_v2_profile_is_scoped_to_recording_session(tmp_path):
     assert robot.model.body("w_pawn_e2").mass[0] == pytest.approx(0.012)
 
 
+def test_detail_contacts_free_fall_and_finer_solver(tmp_path):
+    import mujoco
+    from sim import MujocoRobot
+
+    source = tmp_path / "nexarm_chess_v2_so101"
+    cfg = sim_record.replay_camera_config(source, DETAIL)
+    assert cfg["board"] == sim_record.replay_camera_config(source)["board"]
+    cfg["physics"].update(max_step_ms=1, board_friction=0.6)
+    cfg["physics"]["mass_g"]["king"] = 17
+    robot = MujocoRobot(CHESS_SCENE, camera_config=cfg)
+    model, data = robot.model, robot.data
+    assert robot.steps == 34
+    assert robot.settle_steps == 1000
+    assert robot.steps * model.opt.timestep == pytest.approx(1 / 30)
+    assert model.geom("chessboard_slab").friction[0] == pytest.approx(0.6)
+    assert model.geom("link_6_gripper_base_collision_1").size[0] < 0.015
+    pieces = [model.body(i) for i in range(model.nbody) if model.body(i).name.startswith(("w_", "b_"))]
+    assert len(pieces) == 32
+    for piece in pieces:
+        assert piece.mass[0] == pytest.approx(0.017 if "_king_" in piece.name else 0.012)
+        assert piece.ipos[2] > 0 and np.all(piece.inertia > 0)
+        foot = model.geom(piece.name + "_foot")
+        assert foot.pos[2] == pytest.approx(foot.size[1])
+    assert model.body("w_king_e1").ipos[2] > model.body("w_pawn_e2").ipos[2]
+    assert model.geom("w_pawn_e2_head").type[0] == mujoco.mjtGeom.mjGEOM_SPHERE
+    robot.reset()
+    # Lift a pawn off the slab. Only gravity should accelerate the free joint.
+    pawn = data.joint("w_pawn_e2_joint")
+    pawn.qpos[2] += 0.020
+    pawn.qvel[:] = 0
+    mujoco.mj_forward(model, data)
+    np.testing.assert_allclose(pawn.qacc[:3], model.opt.gravity, atol=1e-7)
+    mujoco.mj_step(model, data, robot.steps * 12)
+    assert pawn.qpos[2] == pytest.approx(cfg["board"]["surface_z"], abs=0.0001)
+
+
+def test_motor_fit_is_only_applied_to_v2_commands(tmp_path):
+    from sim import MujocoRobot
+
+    source = tmp_path / "nexarm_chess_v2_so101"
+    state = sim_record.replay_camera_config(source)
+    action = sim_record.replay_camera_config(source, drive="action")
+    assert "servo_kv_scale" not in state["physics"]
+    assert "physics" not in sim_record.replay_camera_config(tmp_path / "V1SchachBauer_clean", drive="action")
+    original = MujocoRobot(CHESS_SCENE, camera_config=state)
+    fitted = MujocoRobot(CHESS_SCENE, camera_config=action)
+    assert original.steps == fitted.steps == 17
+    np.testing.assert_allclose(fitted.model.actuator_biasprm[:, 2],
+                               original.model.actuator_biasprm[:, 2] * action["physics"]["servo_kv_scale"])
+
+
 def test_v2_board_is_fixed_relative_to_pan_axis_and_all_64_labels():
     from sim import JOINTS, MujocoRobot, square_to_world_xyz
     from sim_camera import load_config
@@ -99,7 +151,8 @@ def test_fisheye_board_edge_reconstruction():
     assert yaw == pytest.approx(2)
 
 
-def test_v2_studio_demo_grasps_and_releases_without_moving_neighbors():
+@pytest.mark.parametrize("preset", [None, DETAIL])
+def test_v2_studio_demo_grasps_and_releases_without_moving_neighbors(preset):
     pytest.importorskip("fastapi")
     from check_pawn_replays import screen_move
     from sim import MujocoRobot
@@ -107,7 +160,7 @@ def test_v2_studio_demo_grasps_and_releases_without_moving_neighbors():
     from sim_web import make_demo_stack_chunk
 
     robot = MujocoRobot(CHESS_SCENE, config_path=sim_record.DEFAULT_CONFIG,
-                        camera_config=load_config(dataset="nexarm_chess_v2_so101"))
+                        camera_config=load_config(preset, dataset="nexarm_chess_v2_so101"))
     robot.reset()
 
     def commands():

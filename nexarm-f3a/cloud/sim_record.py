@@ -317,11 +317,15 @@ def _apply_initial_episode_state(
     return detected_layout
 
 
-def replay_camera_config(source: Path, path: Path | None = None) -> dict:
+def replay_camera_config(source: Path, path: Path | None = None, *, drive: str = "state") -> dict:
     """Select the recording session's board, cameras, lighting and contact geometry."""
     from sim_camera import load_config
 
-    return load_config(path or DEFAULT_CAMERA_CONFIG, dataset=source.resolve().name)
+    cfg = load_config(path or DEFAULT_CAMERA_CONFIG, dataset=source.resolve().name)
+    # Measured state already contains the response delay of the real servos.
+    if drive == "action" and "action_dynamics" in cfg:
+        cfg.setdefault("physics", {}).update(cfg["action_dynamics"])
+    return cfg
 
 
 def replay_mapping(source: Path, info: dict) -> JointMap | None:
@@ -399,7 +403,7 @@ def _render_episode_worker(
     commands = real_states if drive_mode == "state" else robot_values(actions, mapping)
 
     cam_cfg_arg = False if raw_render else replay_camera_config(
-        source, Path(camera_config_str) if camera_config_str else None
+        source, Path(camera_config_str) if camera_config_str else None, drive=drive_mode
     )
     robot = MujocoRobot(
         scene=Path(scene_str),
@@ -599,7 +603,7 @@ def replay_and_export(
             shutil.rmtree(shard_root, ignore_errors=True)
             dataset.finalize()
     else:
-        cam_cfg_arg = False if raw_render else replay_camera_config(source, camera_config)
+        cam_cfg_arg = False if raw_render else replay_camera_config(source, camera_config, drive=drive_mode)
         robot = MujocoRobot(
             scene=resolved_scene,
             video=None,
@@ -664,6 +668,7 @@ def replay_and_export(
     if mapping:
         shutil.copyfile(mapping.source, target_dir / "meta" / Path(mapping.source).name)
     commit, is_dirty = git_info()
+    cfg = {} if raw_render else replay_camera_config(source, camera_config, drive=drive_mode)
     prov = {
         "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
         "git_commit": commit,
@@ -674,7 +679,8 @@ def replay_and_export(
         "source_dataset": str(source),
         "joint_mapping_sha256": sha256_file(Path(mapping.source)) if mapping else None,
         "state_source": "simulated",
-        "board": None if raw_render else replay_camera_config(source, camera_config).get("board"),
+        "board": cfg.get("board"),
+        "physics": cfg.get("physics"),
         "output_dataset": str(target_dir.resolve()),
         "episodes": [int(e) for e in selected_eps],
         "total_episodes": len(selected_eps),

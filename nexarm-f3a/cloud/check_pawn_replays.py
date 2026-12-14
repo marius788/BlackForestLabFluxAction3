@@ -112,6 +112,7 @@ def screen_move(robot, task, commands):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--camera-config", type=Path, default=record.DEFAULT_CAMERA_CONFIG)
     parser.add_argument("--episodes", nargs="+", required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
@@ -119,7 +120,7 @@ def main():
     mapping = record.replay_mapping(args.source, info)
     selected = record.parse_episode_selection(args.episodes, episodes["episode_index"].tolist())
     robot = MujocoRobot(record.DEFAULT_SCENE, fps=info["fps"], config_path=record.DEFAULT_CONFIG,
-                        camera_config=record.replay_camera_config(args.source))
+                        camera_config=record.replay_camera_config(args.source, args.camera_config))
     passed = []
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("x", encoding="utf-8", newline="") as f:

@@ -2043,6 +2043,7 @@ def main():
     parser.add_argument("--no-browser", action="store_true", help="Do not open browser automatically")
     parser.add_argument("--profile", choices=("v1", "v2"), default="v1",
                         help="Select the chess recording setup (default: v1)")
+    parser.add_argument("--camera-config", type=Path, help="Camera and physics configuration")
     args = parser.parse_args()
 
     if not args.sim.is_file():
@@ -2054,11 +2055,11 @@ def main():
     from sim import MujocoRobot
     import uvicorn
 
-    camera_config = None
+    camera_config = args.camera_config
     if args.profile == "v2":
         from sim_camera import load_config
 
-        camera_config = load_config(dataset="nexarm_chess_v2_so101")
+        camera_config = load_config(args.camera_config, dataset="nexarm_chess_v2_so101")
     robot = MujocoRobot(args.sim, config_path=args.config, camera_config=camera_config)
     controller = SimWebController(robot, server_url=args.url, task=args.task)
     controller.backend = args.backend

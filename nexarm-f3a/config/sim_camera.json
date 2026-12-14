@@ -5,6 +5,8 @@
   },
   "dataset_profiles": {
     "nexarm_chess_v2_so101": {
+      "physics": {"cad_housing": true, "board_friction": 1.0},
+      "action_dynamics": {"servo_kv_scale": [1.25, 1.75, 1.0, 1.5, 2.0, 1.75]},
       "scene": {
         "pos": [-0.19478703, -0.24630189, 0.38203279],
         "xyaxes": [0.39634861, -0.91422669, -0.08424575, 0.74811212, 0.26840986, 0.60686441],

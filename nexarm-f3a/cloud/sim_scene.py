@@ -158,7 +158,7 @@ def _decode_lab_backdrop_rgb() -> tuple[int, int, bytes] | None:
 
 
 # ---------------------------------------------------------------------------
-# Procedural authentic magnetic Staunton chess piece meshes (MjSpec)
+# Procedural Staunton chess piece meshes (MjSpec)
 # ---------------------------------------------------------------------------
 
 
@@ -246,7 +246,7 @@ def _append_sphere(vs: list[np.ndarray], fs: list[np.ndarray], center: tuple[flo
 
 
 def _staunton_mesh_data(kind: str, scale: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
-    """Return (verts [N,3] float32, faces [M,3] int32) in metres for a magnetic Staunton chess piece."""
+    """Return (verts [N,3] float32, faces [M,3] int32) in metres for a Staunton chess piece."""
     s = 1e-3 * float(scale)
     if kind == "pawn":
         p_mm = [
@@ -389,11 +389,17 @@ def _piece_kind_from_body(bname: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _chess_contacts(spec):
+def _chess_contacts(spec, physics):
     """Approximate the tapered NexArm pads in the jaw frame, with a firm support surface."""
     import mujoco
 
     slab = spec.geom("chessboard_slab")
+    if "board_friction" in physics:
+        from sim_physics import positive
+        slab.friction[0] = positive(physics["board_friction"], "board_friction")
+    if physics.get("cad_housing"):
+        from sim_physics import configure_housing
+        configure_housing(spec)
     slab.priority = 1
     slab.solref = [0.004, 1.0]
     slab.solimp = [0.995, 0.999, 0.0005, 0.5, 2.0]
@@ -402,6 +408,9 @@ def _chess_contacts(spec):
         geom = spec.geom(f"link_6_{side}_jaw_collision_0")
         profile = [(0, -7.8), (5.4, -8.1), (17, 10), (0, 10)]
         verts = [[sign * x, y, z] for x, y in profile for z in (-13.4, 13.4)]
+        if physics.get("cad_pads"):
+            from sim_physics import pad_vertices
+            verts = pad_vertices(side)
         name = f"chess_{side}_pad"
         spec.add_mesh(name=name, uservert=(np.array(verts, dtype=np.float32) * 0.001).ravel())
         geom.type = mujoco.mjtGeom.mjGEOM_MESH
@@ -410,9 +419,9 @@ def _chess_contacts(spec):
         geom.quat = [1, 0, 0, 0]
 
 
-def _align_real_chessboard(spec, board_cfg: dict) -> None:
+def _align_real_chessboard(spec, board_cfg: dict, physics: dict) -> None:
     """Place, orient (White near arm, 180 deg rotated) and scale the chessboard & 32 Staunton pieces
-    to match the physical folding magnetic chess set recorded in V1SchachBauer_clean."""
+    to match the physical folding chess set."""
     import mujoco
 
     board = spec.body("chessboard")
@@ -445,7 +454,7 @@ def _align_real_chessboard(spec, board_cfg: dict) -> None:
             g.pos = gpos
             g.size = gsize
 
-    # Center fold crease visible on the real magnetic folding board
+    # Center fold crease visible on the real folding board
     board.add_geom(
         name="chessboard_fold_crease",
         type=mujoco.mjtGeom.mjGEOM_BOX,
@@ -492,6 +501,10 @@ def _align_real_chessboard(spec, board_cfg: dict) -> None:
                 # Move slim physics collision cylinder to group=3 (visible in Studio group 3,
                 # hidden from default mujoco.Renderer groups 0-2) while keeping grasp physics intact
                 for g in body.geoms:
+                    if physics.get("compound_pieces"):
+                        from sim_physics import configure_piece
+                        configure_piece(body, g, kind, is_white, mesh_scale, physics)
+                        break
                     r0, h0 = float(g.size[0]), float(g.size[1])
                     h_new = h0 * min(piece_scale, 1.30)
                     # Match the pawn head at the grasp height (see _staunton_mesh_data).
@@ -596,8 +609,9 @@ def apply_scene(spec, cfg: dict[str, Any]) -> None:
     # 3. Align chessboard & upgrade 32 pieces to authentic Staunton meshes + group=3 colliders
     is_chess = spec.body("chessboard") is not None
     if is_chess and cfg.get("real_board_layout", True):
-        _align_real_chessboard(spec, cfg["board"])
-        _chess_contacts(spec)
+        physics = cfg.get("physics", {})
+        _align_real_chessboard(spec, cfg["board"], physics)
+        _chess_contacts(spec, physics)
 
     board_z = float(cfg.get("board", {}).get("surface_z", 0.056)) if (is_chess and cfg.get("real_board_layout", True)) else 0.01
 

@@ -65,7 +65,7 @@ Umgebung: MuJoCo 4.0.1 (unterstützt `light/@bulbradius` für weiche Schatten,
 2. **Aufbau der Szene-Kamera:** Echt sieht man links den weißen Labortisch, die Wand und Regale,
    der Arm kommt von oben links ins Bild. In der Sim ist dort überall Pappe. Bildausschnitt und
    Brettlage weichen sichtbar ab.
-3. **Figuren:** echt ein magnetisches Staunton-Set, in der Sim einfache Grundkörper.
+3. Das reale Brett ist nicht magnetisch. Die Figuren stehen frei auf dem Brett.
 4. **Render-Artefakte:** Blaustich auf Brett und Figuren in der Wrist-Ansicht (vermutlich Skybox-Gradient
    und `haze="0.15 0.25 0.35"` aus `chess_scene.xml`), halbtransparente graue/beige Rechtecke über
    Feldern und Figuren, cyanfarbene Glanzlichter auf weißen Figuren.
