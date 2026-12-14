@@ -34,21 +34,33 @@ def vary_path(states, speed, pan_deg):
     return path
 
 
-def export_candidates(args, info, mapping, robot, candidates):
+def export_candidates(args, info, mapping, robot, candidates, *, video_files_size_in_mb=None, resume_from=0):
     """Replay screened paths, labeling actions with the targets accepted by MuJoCo."""
     target = args.out / "sim_variants"
-    dataset = record.LeRobotDataset.create(
-        repo_id="local/sim_variants", root=target, fps=info["fps"], robot_type=info["robot_type"],
-        features=record.build_user_features(info), use_videos=True,
+    options = dict(
+        repo_id="local/sim_variants", root=target,
         rgb_encoder=record.build_rgb_encoder_config(info), streaming_encoding=True,
         encoder_queue_maxsize=4, encoder_threads=2,
     )
+    if resume_from:
+        dataset = record.LeRobotDataset.resume(**options, video_backend="pyav")
+    else:
+        dataset = record.LeRobotDataset.create(
+            **options, fps=info["fps"], robot_type=info["robot_type"],
+            features=record.build_user_features(info), use_videos=True,
+            video_files_size_in_mb=video_files_size_in_mb,
+        )
     manifest = []
     robot.connect()
     try:
         for index, (idx, variant, task, path, image) in enumerate(candidates):
             record._seed_robot_cameras(robot, seed=42, episode_index=index)
             layout = record._apply_initial_episode_state(robot, idx, path[0], image)
+            speed, pan = VARIANTS[variant]
+            manifest.append(dict(episode_index=index, source_episode=idx, variant=variant,
+                                 speed=speed, pan_deg=pan, frames=len(path), initial_layout=layout))
+            if index < resume_from:
+                continue
             for i, command in enumerate(path):
                 state = record.measured_state(robot, mapping)
                 scene = robot.render_delayed("scene")
@@ -67,9 +79,7 @@ def export_candidates(args, info, mapping, robot, candidates):
                 if (i + 1) % 50 == 0:
                     print(f"Rendering {idx} {variant}: {i + 1}/{len(path)}", flush=True)
             dataset.save_episode()
-            speed, pan = VARIANTS[variant]
-            manifest.append(dict(episode_index=index, source_episode=idx, variant=variant,
-                                 speed=speed, pan_deg=pan, frames=len(path), initial_layout=layout))
+            print(f"Saved {index + 1}/{len(candidates)} (source {idx}, {variant})", flush=True)
     finally:
         robot.disconnect()
         dataset.finalize()

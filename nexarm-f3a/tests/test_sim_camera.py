@@ -36,6 +36,20 @@ def _make_legacy_params(**overrides) -> dict:
     return p
 
 
+def test_scene_tone_curve(tmp_path):
+    from sim_camera import load_config
+
+    config = tmp_path / "camera.json"
+    config.write_text('{"scene":{"tone_curve":[[0,1,2,3],[100,101,102,103],[255,240,241,242]]}}')
+    lut = np.asarray(load_config(config)["scene"]["lut"])
+    assert lut.shape == (3, 256)
+    np.testing.assert_array_equal(lut[:, 50], [51, 52, 53])
+    np.testing.assert_array_equal(lut[:, 255], [240, 241, 242])
+    config.write_text('{"scene":{"tone_curve":[[0,1,2,3],[255,0,241,242]]}}')
+    with np.testing.assert_raises_regex(ValueError, "monotonic"):
+        load_config(config)
+
+
 def test_backward_compatible_defaults():
     p = _make_legacy_params()
     model = CameraModel(p, seed=123)

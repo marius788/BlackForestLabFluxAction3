@@ -26,8 +26,8 @@ LANDMARKS = {
 }
 
 
-def edge_pose(uv, camera, optics, pitch):
-    """Intersect two fisheye rays with a horizontal plane at known corner spacing."""
+def ray_slopes(uv, camera, optics):
+    """World displacement per metre of vertical drop from a calibrated fisheye camera."""
     half = np.deg2rad(optics["fisheye_hfov_deg"]) / 2
     k = optics["distortion_k1"]
     f = 320 / (half * (1 + k * half**2))
@@ -37,10 +37,15 @@ def edge_pose(uv, camera, optics, pitch):
     for _ in range(8):
         theta -= (theta * (1 + k * theta**2) - radius / f) / (1 + 3 * k * theta**2)
     pinhole = xy * (np.tan(theta) / np.maximum(radius, 1e-12))[:, None]
-    rays = (np.c_[pinhole, np.ones(2)] * [1, -1, -1]) @ camera.xmat.reshape(3, 3).T
+    rays = (np.c_[pinhole, np.ones(len(xy))] * [1, -1, -1]) @ camera.xmat.reshape(3, 3).T
     if np.any(rays[:, 2] >= 0):
-        raise ValueError("Both landmarks must be below the camera")
-    slopes = rays / -rays[:, 2, None]
+        raise ValueError("All landmarks must be below the camera")
+    return rays / -rays[:, 2, None]
+
+
+def edge_pose(uv, camera, optics, pitch):
+    """Intersect two fisheye rays with a horizontal plane at known corner spacing."""
+    slopes = ray_slopes(uv, camera, optics)
     across = slopes[0] - slopes[1]
     span = np.linalg.norm(across)
     if span < 1e-8:

@@ -145,6 +145,19 @@ def load_config(path: Path | None = None, *, dataset: str | None = None, _allow_
             for section, settings in profile.items():
                 cfg.setdefault(section, {}).update(settings)
             cfg["active_profile"] = dataset
+    for camera in ("scene", "wrist"):
+        curve = cfg[camera].pop("tone_curve", None)
+        if curve is not None:
+            # One row per control point: input code, red, green, blue.
+            points = np.asarray(curve, dtype=float)
+            if (points.ndim != 2 or points.shape[1] != 4 or len(points) < 2
+                    or not np.isfinite(points).all() or points.min() < 0 or points.max() > 255
+                    or points[0, 0] != 0 or points[-1, 0] != 255
+                    or np.any(np.diff(points[:, 0]) <= 0) or np.any(np.diff(points[:, 1:], axis=0) < 0)):
+                raise ValueError(f"{camera}: expected monotonic RGB tone curve spanning 0..255")
+            cfg[camera]["lut"] = [
+                np.interp(np.arange(256), points[:, 0], values).tolist() for values in points[:, 1:].T
+            ]
     return cfg
 
 

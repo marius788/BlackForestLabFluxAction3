@@ -10,8 +10,14 @@ Adopted from mariorch22/lerobot-nexarm (cloud/server.py, Apache-2.0).
     python server.py --compile  same, with torch.compile (slower start, faster plans; compare warmup_s)
     uv run server.py --mock     no model: returns the measured state 32 times (local client tests)
 
+    State-based RL policy from nexarm-f3a/rl (runs on the laptop CPU, no GPU, no images):
+    uv run --project plugin --with mujoco --with fastapi --with uvicorn python cloud/server.py ^
+        --rl-policy outputs/rl/sac/residual_seed0/policy.pt
+    with the client: cloud/client.py --joint-limits config/joint_limits_rl.json (see rl/runtime.py)
+
 The server only listens on 127.0.0.1:8000 and is reached through an SSH tunnel.
-It keeps no state between requests: every plan resets the policy and both processors.
+It keeps no state between requests: every plan resets the policy and both processors. The one
+exception is --rl-policy, which keeps its episode state (see RLStateModel).
 
 After loading, the server answers a few dummy plans (--warmup-runs) before /health says "ready":
 CUDA kernels, the cuDNN autotuner, the text embedding of --warmup-task and, with --compile, the
@@ -47,6 +53,8 @@ POLICY_DIR = MODELS / "flux-3-action-so101"
 ENCODERS_DIR = MODELS / "flux-3-action-base"
 WARMUP_TASK = "move the white pawn two squares forward"
 WARMUP_STATE = [-3.9, 21.6, -12.0, 61.7, -2.7, 36.4]  # a pose inside the chess training range
+RL_WARMUP_TASK = "move the white pawn from e2 to e4"  # the rl/ policies only know these pawn tasks
+RL_DIR = Path(__file__).resolve().parents[1] / "rl"
 
 
 class Frame(BaseModel):
@@ -150,6 +158,42 @@ class MappedModel:
         ]
         commands = self.model.predict(PredictRequest(task=request.task, frames=frames))
         return [self.joint_map.to_robot(command) for command in commands]
+
+
+class RLStateModel:
+    """State-based pawn policy from nexarm-f3a/rl (BC, SAC or residual SAC), robot frame, CPU.
+
+    It reads only the measured joints of the newest frame; the camera images are not used. Unlike
+    the image models it keeps episode state between requests, as the simulator it was trained in did:
+    step counter, commanded pose and, for a residual policy, the real demonstration its base
+    controller follows. A request with a single frame (the client's first plan) or with a new task
+    starts a new episode. Every plan is one 10 Hz policy step as three 30 Hz commands; after the
+    training episode length the plan holds the last command.
+    """
+
+    n_obs_steps = 1  # the warmup plans then start an episode, like the client's first plan
+    n_action_steps = 3
+
+    def __init__(self, policy_path: Path):
+        if str(RL_DIR) not in sys.path:
+            sys.path.insert(0, str(RL_DIR))
+        from runtime import PolicyRunner  # torch and the rl/ code are only needed for this model
+
+        self.runner = PolicyRunner(policy_path)
+        self.name = f"rl {self.runner.kind} policy {Path(policy_path).resolve().parent.name}/{Path(policy_path).name} (cpu)"
+        self.task: str | None = None
+
+    def predict(self, request: PredictRequest) -> list[list[float]]:
+        state = request.frames[-1].state
+        if len(request.frames) == 1 or request.task != self.task:
+            try:
+                self.runner.reset(request.task, state)
+            except ValueError as exc:  # a task the policy does not know
+                self.task = None
+                raise HTTPException(422, str(exc)) from exc
+            self.task = request.task
+            print(f"rl episode: {self.runner.move}, start {[round(v, 1) for v in state]}", flush=True)
+        return self.runner.step(state)
 
 
 BASE_FRAME_HELP = (
@@ -304,6 +348,11 @@ def main():
         "--mock-sweep", action="store_true", help="no model, slow test motion (simulation only!)"
     )
     parser.add_argument("--adapter", type=Path, help="LoRA adapter directory (optional)")
+    parser.add_argument(
+        "--rl-policy",
+        type=Path,
+        help="state-based policy from rl/ (.pt; BC, SAC or residual SAC), robot frame, CPU, no images",
+    )
     parser.add_argument("--text-encoder-on-cpu", action="store_true")
     parser.add_argument(
         "--compile",
@@ -336,20 +385,32 @@ def main():
         parser.error("--compile cannot be combined with --text-encoder-on-cpu")
     if args.warmup_runs < 0:
         parser.error("--warmup-runs must be >= 0")
+    if args.rl_policy is not None:
+        if args.mock or args.mock_sweep or args.adapter or args.joint_map or args.compile:
+            parser.error("--rl-policy cannot be combined with --mock, --mock-sweep, --adapter, --joint-map or --compile")
+        if not args.rl_policy.is_file():
+            parser.error(f"--rl-policy: {args.rl_policy} not found")
+        if args.warmup_task == WARMUP_TASK:
+            args.warmup_task = RL_WARMUP_TASK
     # Decided before the 80 s model load, so a wrong or unknown frame stops the start right away.
     mock = args.mock or args.mock_sweep
     try:
-        if not mock and args.adapter is None and args.joint_map is None and not args.no_joint_map:
-            raise LookupError(BASE_FRAME_HELP)
-        joint_map, frame_note = resolve_joint_map(
-            None if mock else args.adapter, args.joint_map, args.no_joint_map
-        )
+        if args.rl_policy is not None:  # trained in the robot frame: nothing to convert
+            joint_map, frame_note = None, "robot frame (rl policy, trained in the robot frame)"
+        else:
+            if not mock and args.adapter is None and args.joint_map is None and not args.no_joint_map:
+                raise LookupError(BASE_FRAME_HELP)
+            joint_map, frame_note = resolve_joint_map(
+                None if mock else args.adapter, args.joint_map, args.no_joint_map
+            )
     except (LookupError, ValueError, OSError) as exc:
         parser.error(str(exc))
     print(f"joint frame: {frame_note}", flush=True)
     import uvicorn
 
     def base_model():
+        if args.rl_policy is not None:
+            return RLStateModel(args.rl_policy)
         if args.mock_sweep:
             return SweepModel()
         if args.mock:

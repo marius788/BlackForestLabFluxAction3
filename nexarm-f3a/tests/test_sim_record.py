@@ -47,7 +47,9 @@ def test_v2_profile_is_scoped_to_recording_session(tmp_path):
     assert not old["board"].get("round_pawn_head")
     for camera in ("scene", "wrist"):
         assert cfg[camera]["pos"] != old[camera]["pos"]
-        assert cfg[camera]["lut"] == old[camera]["lut"]
+    assert cfg["wrist"]["lut"] == old["wrist"]["lut"]
+    assert cfg["scene"]["lut"] != old["scene"]["lut"]
+    assert "view_lighting" not in cfg["wrist"] and "view_lighting" not in old["scene"]
     robot = MujocoRobot(CHESS_SCENE, camera_config=cfg)
     assert robot.model.vis.quality.shadowsize == 4096
     foot = robot.model.geom("w_pawn_e2_foot")
@@ -236,6 +238,75 @@ def test_pawn_variants_preserve_endpoints_and_approach_only():
         np.testing.assert_array_equal(path[:, 1:], states[:, 1:])
     with pytest.raises(ValueError, match="approach"):
         vary_path(np.zeros_like(states), 1, 3)
+
+
+def test_drive50_training_split_and_replacement(monkeypatch):
+    from collections import Counter
+    from types import SimpleNamespace
+
+    import sim_drive50 as drive
+
+    plan = drive.schedule()
+    source_ids = [idx for idx, _ in plan]
+    assert len(set(source_ids)) == len(plan) == 66
+    assert set(source_ids) <= {*range(40), *range(46, 70), *range(76, 83)}
+    assert Counter(v for _, v in plan) == {"fast": 33, "slow": 33}
+    episodes = pd.DataFrame({"episode_index": source_ids})
+    states = np.zeros((31, 6))
+    states[20:, 5] = 80
+    data = pd.DataFrame({"observation.state": list(states), "task_index": 0})
+    monkeypatch.setattr(drive.record, "load_episode_dataframe", lambda *args: data)
+    monkeypatch.setattr(drive.record, "_apply_initial_episode_state", lambda *args: None)
+    checks = iter([False, True] + [True] * 64)
+    monkeypatch.setattr(drive, "screen_move", lambda *args: {"passed": next(checks), "failed_checks": ""})
+    args = SimpleNamespace(source=None)
+    chosen = drive.screen(args, {}, episodes, {0: "task"}, None, None, None)
+    assert len({c[0] for c in chosen}) == len(chosen) == 50
+    assert source_ids[0] not in {c[0] for c in chosen}
+    assert Counter(c[1] for c in chosen) == {"fast": 25, "slow": 25}
+    monkeypatch.setattr(drive, "screen_move", lambda *args: {"passed": False, "failed_checks": "grasp"})
+    with pytest.raises(RuntimeError, match="Insufficient"):
+        drive.screen(args, {}, episodes, {0: "task"}, None, None, None)
+
+
+def test_drive50_resume(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import sim_drive50 as drive
+
+    features = {key: dict(dtype="float32", shape=(6,), names=list(sim_record.KEYS))
+                for key in ("observation.state", "action")}
+    features.update({f"observation.images.{key}": dict(dtype="video", shape=(96, 128, 3),
+                                                      names=["height", "width", "channels"])
+                     for key in ("scene", "wrist")})
+    info = dict(fps=30, robot_type="so101", features=features)
+    args = SimpleNamespace(out=tmp_path, source=tmp_path, camera_config=DETAIL)
+    rendered = []
+    robot = SimpleNamespace(connect=lambda: None, disconnect=lambda: None, reset=lambda: None,
+                            set_initial_pose=lambda q: None, camera_cfg={"board": {}}, camera_latency_frames=2,
+                            render_delayed=lambda camera: np.zeros((96, 128, 3), dtype=np.uint8),
+                            send_action=lambda q: rendered.append(q) or q)
+    monkeypatch.setattr(sim_record, "measured_state", lambda *args: np.zeros(6, dtype=np.float32))
+    candidates = [(28, "fast", "task", np.zeros((5, 6)), None),
+                  (8, "slow", "task", np.ones((7, 6)), None)]
+    target = tmp_path / "sim_variants"
+    drive.export_candidates(args, info, None, robot, candidates[:1], video_files_size_in_mb=1)
+    assert drive.resume_plan(target, candidates) == (1, [])
+    with pytest.raises(RuntimeError, match="screen.csv"):
+        drive.resume_plan(target, candidates[::-1])
+    (tmp_path / "_tmp").mkdir()
+    clip = next((target / "videos/observation.images.wrist").rglob("*.mp4"))
+    clip.write_bytes(b"")
+    start, repairs = drive.resume_plan(target, candidates)
+    assert start == 1 and repairs == [(0, "wrist", clip)]
+    drive.repair_video(target, candidates, robot, None, *repairs[0])
+    assert drive.resume_plan(target, candidates) == (1, [])
+    rendered.clear()
+    drive.export_candidates(args, info, None, robot, candidates, resume_from=1)
+    assert len(rendered) == 7
+    assert drive.resume_plan(target, candidates) == (2, [])
+    manifest = json.loads(sim_record.provenance_path_for(target).read_text())["variants"]
+    assert [item["source_episode"] for item in manifest] == [28, 8]
 
 
 def test_replay_preserves_dataset_frame(tmp_path):

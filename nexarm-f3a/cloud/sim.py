@@ -433,11 +433,15 @@ class MujocoRobot:
     def connect(self):
         self.renderer = mujoco.Renderer(self.model, HEIGHT, WIDTH)
         self.cameras, self.source_renderer = {}, None
+        self.camera_lighting = {}
         if self.camera_cfg is not None:
             from sim_camera import CameraModel
+            from sim_lighting import CameraLighting
 
             for i, cam in enumerate(("scene", "wrist")):
                 self.cameras[cam] = CameraModel(self.camera_cfg[cam], seed=i)
+                if lighting := self.camera_cfg[cam].get("view_lighting"):
+                    self.camera_lighting[cam] = CameraLighting(self.model, lighting)
             first = next(iter(self.cameras.values()))
             self.source_renderer = mujoco.Renderer(self.model, first.src_h, first.src_w)
         self.reset()
@@ -464,6 +468,8 @@ class MujocoRobot:
         cam_id = self.model.camera(camera).id
         self.model.cam_fovy[cam_id] = cam.src_fovy
         self.source_renderer.update_scene(self.data, camera=camera)
+        if camera in self.camera_lighting:
+            self.camera_lighting[camera].apply(self.source_renderer.scene)
         return self.source_renderer.render().copy()
 
     def render(self, camera: str) -> np.ndarray:

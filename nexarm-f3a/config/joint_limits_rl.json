@@ -1,0 +1,42 @@
+{
+  "source": "H:\\Meine Ablage\\01_STUDIUM_HKA\\03_WS_26_27_Shenzhen\\Reinforcement_Learning\\FluxAction\\lerobot\\local\\nexarm_chess_v2_so101",
+  "episodes": 90,
+  "created": "2026-12-12 19:55:13",
+  "note": "copy of joint_limits.json without 'converted_from', for the rl/ policies (trained in the robot frame); written by rl/runtime.py --write-client-limits",
+  "frame": "robot",
+  "joints": {
+    "shoulder_pan": [
+      -21.71,
+      13.01
+    ],
+    "shoulder_lift": [
+      -32.62,
+      84.13
+    ],
+    "elbow_flex": [
+      -58.9,
+      -3.78
+    ],
+    "wrist_flex": [
+      -3.96,
+      80.88
+    ],
+    "wrist_roll": [
+      -26.35,
+      17.23
+    ],
+    "gripper": [
+      0.0,
+      100.0
+    ]
+  },
+  "start_pose": {
+    "shoulder_pan": -2.42,
+    "shoulder_lift": 44.22,
+    "elbow_flex": -35.91,
+    "wrist_flex": 13.41,
+    "wrist_roll": 0.53,
+    "gripper": 41.39
+  },
+  "start_pose_note": "median first observation.state of 90 episodes; moved into every task's q01..q99 state range: shoulder_lift; cloud/client.py --home drives there"
+}

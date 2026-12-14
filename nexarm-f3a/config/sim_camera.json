@@ -11,7 +11,40 @@
         "pos": [-0.19478703, -0.24630189, 0.38203279],
         "xyaxes": [0.39634861, -0.91422669, -0.08424575, 0.74811212, 0.26840986, 0.60686441],
         "fisheye_hfov_deg": 97.2323,
-        "sharpen_bands": [[1.8, 0.65], [0.8, 0.45]],
+        "blur_sigma": 0.45,
+        "sharpen_bands": [[1.8, 0.32], [0.8, 0.25]],
+        "tone_curve": [
+          [0, 21, 16, 15], [12, 38, 28, 25], [25, 56, 43, 37],
+          [38, 72, 56, 49], [55, 89, 73, 65], [85, 122, 106, 94],
+          [130, 177, 153, 139], [175, 218, 200, 191], [210, 239, 231, 232],
+          [235, 247, 243, 245], [255, 250, 247, 247]
+        ],
+        "view_lighting": {
+          "lights": {
+            "headlight": {"ambient": [0.345, 0.345, 0.345], "diffuse": [0.28, 0.28, 0.275], "specular": [0.22, 0.22, 0.22]},
+            "lab_key_soft_1": {"specular": [0.15, 0.15, 0.15]},
+            "lab_key_soft_2": {"specular": [0.15, 0.15, 0.15]},
+            "lab_key_soft_3": {"specular": [0.15, 0.15, 0.15]},
+            "lab_fill_bounce": {"dir": [-0.55, 0.83, -0.075], "diffuse": [0.26, 0.26, 0.26], "specular": [0.72, 0.72, 0.72]}
+          },
+          "materials": {
+            "lab_table_mat": {"rgb": [0.90, 0.91, 0.94]},
+            "chess_light": {"rgb": [0.716, 0.716, 0.707]},
+            "piece_white": {"rgb": [0.98, 0.98, 1.0]},
+            "piece_black": {"specular": 0.56, "shininess": 0.18},
+            "black_metal": {"rgb": [0.11, 0.11, 0.113], "specular": 0.62, "shininess": 0.15},
+            "gripper_jaw": {"rgb": [0.10, 0.10, 0.103], "specular": 0.4, "shininess": 0.14}
+          },
+          "geoms": {
+            "link_1_visual": {"rgb": [0.147, 0.147, 0.151], "specular": 0.35, "shininess": 0.17},
+            "link_2_visual": {"rgb": [0.195, 0.195, 0.2], "specular": 0.95, "shininess": 0.095},
+            "link_3_visual": {"rgb": [0.145, 0.145, 0.149], "specular": 0.245, "shininess": 0.18},
+            "link_4_visual": {"rgb": [0.125, 0.125, 0.128], "specular": 0.24, "shininess": 0.16},
+            "link_5_visual": {"rgb": [0.14, 0.14, 0.144], "specular": 0.33, "shininess": 0.18},
+            "link_6_gripper_base_visual": {"rgb": [0.1, 0.1, 0.103], "specular": 0.4, "shininess": 0.14},
+            "cam_mount_visual": {"specular": 0.14, "shininess": 0.25}
+          }
+        },
         "ccm": [[1.04, 0.0, 0.0], [0.0, 0.94, 0.0], [0.0, 0.0, 0.84]]
       },
       "wrist": {
