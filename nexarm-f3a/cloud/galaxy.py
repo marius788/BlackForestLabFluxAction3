@@ -3,7 +3,7 @@
 Adapted from mariorch22/lerobot-nexarm (cloud/deploy.py, Apache-2.0). Pure Python stdlib:
 no vastai SDK or python-dotenv required. Reads connection and mirror settings from cloud/.env.
 
-    python cloud/galaxy.py setup     upload server.py + setup_remote.sh, install env & download weights
+    python cloud/galaxy.py setup     upload server.py, joint_map.py + setup_remote.sh, install env & weights
     python cloud/galaxy.py up        start server.py in tmux and open local tunnel http://127.0.0.1:8000
     python cloud/galaxy.py status    show SSH/GPU status, disk space, tmux sessions and /health
     python cloud/galaxy.py train --dataset PATH     upload dataset and start LoRA training
@@ -81,11 +81,14 @@ def train_script(
     resume: bool,
     batch_size: int = 2,
     remote_dir: str = "/workspace",
+    max_eval_samples: int | None = None,
 ) -> str:
     """Shell script for the instance: BFL's LoRA recipe on a local dataset, or resuming a run.
 
     batch_size=2 with accumulation 4 (10000 microsteps) fits 40+ GB GPUs such as A800-40GB.
     batch_size=1 with accumulation 8 (20000 microsteps) fits 32 GB GPUs such as RTX 5090.
+    max_eval_samples: held-out windows per evaluation (spread over the tasks). The recipe's 0 evaluates
+    every window at every eval step, which can take as long as the training itself.
     """
     remote_dir = validate_remote_dir(remote_dir)
     if batch_size not in (1, 2):
@@ -120,6 +123,8 @@ def train_script(
             steps = 20000 if steps is None else steps
         if steps is not None:
             arguments.append(f"--steps={steps}")
+        if max_eval_samples is not None:
+            arguments.append(f"--max_eval_samples={max_eval_samples}")
     lines = [
         "set -euo pipefail",
         f"cd {remote_dir}/lerobot",
@@ -131,6 +136,89 @@ def train_script(
         f"  {arguments[-1]}",
     ]
     return "\n".join(lines) + "\n"
+
+
+# Runs on the instance before a training starts or resumes (python - PROCESSOR_DIR, see
+# preflight_script). LeRobot normalizes with the saved processor quantiles of the checkpoint (or of
+# the run, on resume), not with the dataset's statistics. A dataset converted to SO-101 conventions
+# (meta/so101_mapping.json) was converted against specific quantiles; training it with other ones
+# (e.g. those of revision c9e13b2a, made for the old LeRobot calibration) runs without any error but
+# teaches the adapter shifted poses. So the two must agree before anything is uploaded or stopped.
+PREFLIGHT_TEMPLATE = r"""
+import json, sys
+from pathlib import Path
+from safetensors.torch import load_file
+
+model = Path(sys.argv[1])
+MAPPING = __MAPPING__  # the dataset's meta/so101_mapping.json as text, or None
+NAMES = __NAMES__  # observation.state names of the dataset
+
+
+def fail(message):
+    print("ERROR: " + message, file=sys.stderr)
+    sys.exit(1)
+
+
+def state_files(pipeline):
+    config = json.loads((model / pipeline).read_text(encoding="utf-8"))
+    steps = [step for step in config["steps"] if step.get("state_file")]
+    return {step["registry_name"]: model / step["state_file"] for step in steps}
+
+
+pre, post = state_files("policy_preprocessor.json"), state_files("policy_postprocessor.json")
+if "flux3_observation_history_normalizer" not in pre:
+    fail(f"{model}/policy_preprocessor.json has no flux3_observation_history_normalizer step")
+quantiles = load_file(str(pre["flux3_observation_history_normalizer"]))
+low, high = quantiles["state.q01"].tolist(), quantiles["state.q99"].tolist()
+print("checkpoint state q01:", [round(v, 2) for v in low])
+print("checkpoint state q99:", [round(v, 2) for v in high])
+# A partly updated download mixes processor files of two revisions; LeRobot would stop only after
+# the training has been reported as started ("Pre/postprocessor action quantiles disagree").
+for path in [*pre.values(), *post.values()]:
+    other = load_file(str(path))
+    for key in ("action.q01", "action.q99"):
+        if key in other and other[key].tolist() != quantiles[key].tolist():
+            fail(f"{path.name} and the history normalizer disagree on {key}: mixed revisions? Delete "
+                 "models/flux-3-action-so101/policy_* and dataset_statistics.json and run `galaxy.py setup`.")
+if MAPPING is None:
+    print("dataset has no meta/so101_mapping.json: it trains in the robot's own joint frame")
+    sys.exit(0)
+mapping = json.loads(MAPPING)
+wrong = []
+for index, name in enumerate(name.removesuffix(".pos") for name in NAMES):
+    expected = mapping["joints"].get(name, {}).get("ckpt_q01_q99")
+    if not expected:
+        wrong.append(f"{name}: so101_mapping.json has no ckpt_q01_q99 for this joint")
+    elif abs(low[index] - expected[0]) > 0.02 or abs(high[index] - expected[1]) > 0.02:
+        wrong.append(
+            f"{name}: checkpoint {low[index]:.2f}..{high[index]:.2f}, "
+            f"dataset made for {expected[0]}..{expected[1]}"
+        )
+target = mapping.get("target_checkpoint", {})
+if wrong:
+    print("ERROR: the checkpoint statistics do not match the dataset's so101_mapping.json:", file=sys.stderr)
+    for line in wrong:
+        print("  " + line, file=sys.stderr)
+    print(f"The dataset was converted for {target.get('repo_id')} at revision {target.get('revision')}. "
+          "Run `python cloud/galaxy.py setup` to download those statistics, then start the training again.",
+          file=sys.stderr)
+    sys.exit(1)
+revision = str(target.get("revision"))[:8]
+print(f"OK: checkpoint statistics match the dataset (converted for revision {revision})")
+"""
+
+
+def preflight_script(dataset: Path) -> str:
+    """The preflight check with the local dataset's mapping and state names built in.
+
+    Built in, the check runs before the dataset is uploaded (and before the server is stopped), so a
+    mismatch costs no 1 GB upload; on --resume it checks the processors saved in the run.
+    """
+    info = json.loads((dataset / "meta" / "info.json").read_text(encoding="utf-8"))
+    names = list(info["features"]["observation.state"]["names"])
+    mapping = dataset / "meta" / "so101_mapping.json"
+    text = mapping.read_text(encoding="utf-8") if mapping.is_file() else None
+    return PREFLIGHT_TEMPLATE.replace("__MAPPING__", repr(text)).replace("__NAMES__", repr(names))
 
 
 def training_table(log: str, rows: int = 20) -> str:
@@ -234,6 +322,11 @@ class GalaxyDeployment:
         content = (HERE / name).read_bytes().replace(b"\r\n", b"\n")
         self.ssh(f"mkdir -p {self.remote_dir} && cat > {self.remote_dir}/{name}", stdin=content)
 
+    def upload_server(self) -> None:
+        """server.py and the joint_map.py it imports (joint-frame conversion for SO-101-converted data)."""
+        self.upload("server.py")
+        self.upload("joint_map.py")
+
     def upload_dir(self, local: Path, remote_parent: str) -> None:
         """Copy a directory to remote_parent/<its name> as a tar stream, replacing an older copy."""
         self.ssh(f"mkdir -p {remote_parent} && rm -rf {remote_parent}/{local.name}")
@@ -274,7 +367,7 @@ class GalaxyDeployment:
         if not hf_token:
             fail("HF_TOKEN is missing; put it into cloud/.env")
         self.connect()
-        self.upload("server.py")
+        self.upload_server()
         self.upload("setup_remote.sh")
         extra = {
             "START_SERVER": "1" if start_server else "0",
@@ -304,9 +397,26 @@ class GalaxyDeployment:
         step: int | None = None,
         text_encoder_on_cpu: bool = False,
         compile_model: bool = False,
+        joint_map: Path | None = None,
+        no_joint_map: bool = False,
     ) -> None:
         if compile_model and text_encoder_on_cpu:
             fail("--compile cannot be combined with --text-encoder-on-cpu")
+        if joint_map is not None and no_joint_map:
+            fail("--joint-map and --no-joint-map exclude each other")
+        if joint_map is not None and not joint_map.is_file():
+            fail(f"--joint-map {joint_map} does not exist")
+        if joint_map is not None and not re.fullmatch(r"[\w.-]+", joint_map.name):
+            fail(f"joint map file name '{joint_map.name}' may only contain letters, digits, '.', '_', '-'")
+        if joint_map is not None:
+            if str(HERE) not in sys.path:
+                sys.path.insert(0, str(HERE))
+            from joint_map import JointMap  # stdlib only, next to this file
+
+            try:  # the server would refuse it after the upload; say so before
+                JointMap.load(joint_map)
+            except (ValueError, OSError) as exc:
+                fail(f"--joint-map {joint_map}: {exc}")
         if run is not None and not re.fullmatch(r"[\w.-]+", run):
             fail(f"run name '{run}' may only contain letters, digits, '.', '_', '-'")
         if adapter is not None and not (adapter / "adapter_config.json").is_file():
@@ -331,6 +441,15 @@ class GalaxyDeployment:
         elif adapter is not None:
             self.upload_dir(adapter, f"{self.remote_dir}/adapters")
             server_flags += ["--adapter", f"{self.remote_dir}/adapters/{adapter.name}"]
+        # Without either flag the server finds an adapter's joint frame itself (see server.py).
+        if joint_map is not None:
+            remote_map = f"{self.remote_dir}/joint_maps/{joint_map.name}"
+            self.ssh(
+                f"mkdir -p {self.remote_dir}/joint_maps && cat > {remote_map}", stdin=joint_map.read_bytes()
+            )
+            server_flags += ["--joint-map", remote_map]
+        elif no_joint_map:
+            server_flags.append("--no-joint-map")
 
         server_args = " ".join(shlex.quote(arg) for arg in server_flags)
         installed = (
@@ -342,11 +461,19 @@ class GalaxyDeployment:
             == 0
         )
         running = self.ssh("curl -fs http://127.0.0.1:8000/health", check=False, quiet=True) == 0
+        starting = not installed or redeploy or not running or bool(server_args)
+        if starting and run is None and adapter is None and joint_map is None and not no_joint_map:
+            # The base checkpoint is SO-101; started without a decision it would see the NexArm mirrored.
+            fail(
+                "the base checkpoint needs an explicit joint frame: add "
+                "--joint-map config/so101_mapping.json (SO-101 frame, right for the NexArm) "
+                "or --no-joint-map (raw NexArm degrees)"
+            )
 
         if not installed or redeploy:
             self.setup(start_server=True, server_args=server_args)
         elif not running or server_args:
-            self.upload("server.py")
+            self.upload_server()
             self.ssh("tmux kill-session -t f3a 2>/dev/null || true")
             self.ssh(f"tmux new-session -d -s f3a {shlex.quote(self._server_cmd(server_args))}")
         else:
@@ -368,10 +495,16 @@ class GalaxyDeployment:
                     fail(f"model failed to load: {health['error']} (see {self.remote_dir}/server.log)")
                 if tunnel.poll() is not None:
                     fail(f"SSH tunnel exited; is local port {local_port} already in use?")
+                if starting and self.ssh("tmux has-session -t f3a", check=False, quiet=True) == 1:
+                    # server.py ended (e.g. it refused an adapter whose joint frame it cannot tell);
+                    # /health would never answer, so show why instead of waiting 15 minutes.
+                    self.ssh(f"tail -n 25 {self.remote_dir}/server.log", check=False)
+                    fail(f"the server stopped during startup (log above: {self.remote_dir}/server.log)")
                 if time.monotonic() > deadline:
                     fail(f"model did not become ready; see {self.remote_dir}/server.log on the instance")
                 time.sleep(5)
             print(f"\nREADY on {health['model']}")
+            print(f"Joint frame: {health.get('joint_map') or 'robot frame (no conversion)'}")
             if health.get("warmup_s"):
                 times = ", ".join(f"{seconds:.2f} s" for seconds in health["warmup_s"])
                 print(f"Warmup plans: {times} (the last one is the steady-state server time)")
@@ -390,10 +523,26 @@ class GalaxyDeployment:
         finally:
             tunnel.terminate()
 
-    def train(self, dataset: Path, run: str, steps: int | None, resume: bool, batch_size: int) -> None:
+    def train(
+        self,
+        dataset: Path,
+        run: str,
+        steps: int | None,
+        resume: bool,
+        batch_size: int,
+        max_eval_samples: int | None = None,
+    ) -> None:
         if not (dataset / "meta" / "info.json").is_file():
             fail(f"{dataset} is not a LeRobot dataset (no meta/info.json)")
-        script = train_script(dataset.name, run, steps, resume, batch_size, remote_dir=self.remote_dir)
+        script = train_script(
+            dataset.name,
+            run,
+            steps,
+            resume,
+            batch_size,
+            remote_dir=self.remote_dir,
+            max_eval_samples=max_eval_samples,
+        )
         self.connect()
         if self.ssh("tmux has-session -t train", check=False, quiet=True) == 0:
             fail("a training already runs on the instance; watch it with `galaxy.py logs`")
@@ -405,9 +554,7 @@ class GalaxyDeployment:
             )
             == 0
         )
-        if installed:
-            self.ssh("tmux kill-session -t f3a 2>/dev/null || true")
-        else:
+        if not installed:
             self.setup(start_server=False)
         exists = self.ssh(f"test -e {self.remote_dir}/lerobot/outputs/{run}", check=False, quiet=True) == 0
         if exists != resume:
@@ -416,6 +563,24 @@ class GalaxyDeployment:
                 if exists
                 else f"run '{run}' does not exist on the instance, nothing to resume"
             )
+        # The processors that will normalize: the checkpoint's for a new run, the run's own on resume.
+        processors = (
+            f"{self.remote_dir}/lerobot/outputs/{run}/checkpoints/last/pretrained_model"
+            if resume
+            else f"{self.remote_dir}/lerobot/models/flux-3-action-so101"
+        )
+        print(f"Checking the normalization statistics in {processors} against the dataset ...")
+        code = self.ssh(
+            f"{self.remote_dir}/lerobot/.venv/bin/python - {shlex.quote(processors)}",
+            stdin=preflight_script(dataset).encode(),
+            check=False,
+        )
+        if code == 255:
+            fail("training not started: the SSH connection failed during the statistics check")
+        if code:
+            fail("training not started: checkpoint statistics and dataset do not fit (see above)")
+        if installed:
+            self.ssh("tmux kill-session -t f3a 2>/dev/null || true")  # the training needs its GPU memory
         print(f"Uploading {dataset} -> {self.remote_dir}/data ...")
         self.upload_dir(dataset, f"{self.remote_dir}/data")
         self.ssh(f"cat > {self.remote_dir}/train.sh", stdin=script.encode())
@@ -444,9 +609,51 @@ class GalaxyDeployment:
             fail(f"run '{run}' has no checkpoint '{checkpoint(step)}' (saved ones are listed above)")
         self.ssh(f"du -shL {last}/pretrained_model*")
         self.download(last, "pretrained_model*", out)
+        self.fetch_joint_map(out)
         print(
             f"Saved to {out}. Serve it with: python cloud/galaxy.py up --adapter {out / 'pretrained_model'}"
         )
+
+    def fetch_joint_map(self, out: Path) -> None:
+        """Put the training dataset's so101_mapping.json next to the fetched adapter(s).
+
+        The adapter then carries its joint frame wherever it is served; server.py reads it from there.
+        """
+        # A previous fetch into the same directory may have left another run's mapping behind; the server
+        # would then convert a robot-frame adapter.
+        for stale in out.glob("pretrained_model*/so101_mapping.json"):
+            stale.unlink()
+        config = out / "pretrained_model" / "train_config.json"
+        if not config.is_file():
+            return
+        root = (json.loads(config.read_text(encoding="utf-8")).get("dataset") or {}).get("root")
+        if not root:
+            return
+
+        def remote(command: str) -> subprocess.CompletedProcess:
+            command_line = [*self.ssh_command(), command]
+            return subprocess.run(command_line, stdin=subprocess.DEVNULL, capture_output=True)
+
+        unknown = (
+            "Safe anyway: server.py refuses an adapter whose frame it cannot tell. If this adapter "
+            "was trained on SO-101-converted data, serve it with --joint-map config/so101_mapping.json, "
+            "else with --no-joint-map."
+        )
+        result = remote(f"cat {shlex.quote(root + '/meta/so101_mapping.json')}")
+        if result.returncode and (result.returncode == 255 or b"No such file" not in result.stderr):
+            message = result.stderr.decode(errors="replace").strip()
+            print(f"WARNING: could not read {root}/meta/so101_mapping.json ({message}). {unknown}")
+            return
+        if result.returncode:  # no mapping: robot frame, but only if the training dataset is really there
+            present = remote(f"test -f {shlex.quote(root + '/meta/info.json')}").returncode
+            if present == 0:
+                print(f"Joint frame: robot frame (training dataset {root} has no meta/so101_mapping.json)")
+            else:
+                print(f"WARNING: the training dataset {root} is not (completely) on the instance. {unknown}")
+            return
+        for directory in sorted(out.glob("pretrained_model*")):
+            (directory / "so101_mapping.json").write_bytes(result.stdout)
+        print(f"Joint frame: SO-101 conversion from {root}; so101_mapping.json copied next to the adapter")
 
     def curves(self, out: Path) -> None:
         """Save the training log locally and print how the errors developed."""
@@ -490,6 +697,14 @@ def main():
     p_up.add_argument(
         "--compile", action="store_true", help="torch.compile the model; the server warms it up before ready"
     )
+    p_up.add_argument(
+        "--joint-map",
+        type=Path,
+        help="so101_mapping.json the model works in (default: the server finds an adapter's own mapping)",
+    )
+    p_up.add_argument(
+        "--no-joint-map", action="store_true", help="the model works in the robot frame (no conversion)"
+    )
 
     p_train = sub.add_parser("train", help="upload dataset and start LoRA training in tmux")
     p_train.add_argument("--dataset", type=Path, required=True, help="local LeRobot dataset directory")
@@ -502,6 +717,11 @@ def main():
         help="2 works on 40+ GB (A800-40G); use 1 on 32 GB (RTX 5090)",
     )
     p_train.add_argument("--resume", action="store_true", help="continue an existing run")
+    p_train.add_argument(
+        "--max-eval-samples",
+        type=int,
+        help="held-out windows per evaluation, e.g. 600 (recipe default: all, which can double the run time)",
+    )
 
     sub.add_parser("logs", help="show GPU memory and follow train.log")
 
@@ -530,9 +750,13 @@ def main():
             args.step,
             text_encoder_on_cpu=args.text_encoder_on_cpu,
             compile_model=args.compile,
+            joint_map=args.joint_map,
+            no_joint_map=args.no_joint_map,
         )
     elif args.command == "train":
-        deployment.train(args.dataset, args.run, args.steps, args.resume, args.batch_size)
+        deployment.train(
+            args.dataset, args.run, args.steps, args.resume, args.batch_size, args.max_eval_samples
+        )
     elif args.command == "logs":
         deployment.logs()
     elif args.command == "curves":

@@ -27,6 +27,7 @@ of every plan and the 8 ticks the model saw. Review a run with cloud/review_run.
 import argparse
 import base64
 import collections
+import http.client
 import json
 import math
 import sys
@@ -179,6 +180,41 @@ def http_predict(url: str, timeout: float):
             return json.load(response)
 
     return predict
+
+
+def server_health(url: str, timeout: float = 5.0) -> dict | None:
+    """The server's /health answer (status, model, joint frame), or None if it does not answer."""
+    try:
+        with urllib.request.urlopen(f"{url}/health", timeout=timeout) as response:
+            answer = json.load(response)
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    return answer if isinstance(answer, dict) else None
+
+
+def describe_server(health: dict | None) -> str:
+    if health is None:
+        return "Server: no answer on /health yet"
+    if "joint_map" not in health:
+        frame = "unknown (this server.py predates joint-frame support and never converts)"
+    else:
+        frame = health["joint_map"] or "robot frame (no conversion)"
+    return f"Server: {health.get('status')} on {health.get('model')}; joint frame: {frame}"
+
+
+def frame_mismatch(limits_path: Path, health: dict | None) -> str | None:
+    """Joint limits made from an SO-101-converted dataset need a server that converts; else a reason."""
+    if health is None or not limits_path.is_file():
+        return None
+    converted = json.loads(limits_path.read_text(encoding="utf-8")).get("converted_from")
+    if converted and not health.get("joint_map"):
+        return (
+            f"{limits_path} comes from an SO-101-converted dataset, but the server does not convert "
+            "the joint frame, so the model would see shoulder_lift, elbow_flex and gripper mirrored. "
+            "Serve the adapter trained on that dataset (galaxy.py up shows 'Joint frame: "
+            "so101_mapping.json ...'), or use joint limits made from the dataset of the adapter you serve."
+        )
+    return None
 
 
 class FakeRobot:
@@ -659,6 +695,16 @@ def main():
         print(f"Recording camera images, states and plans to {record_dir}", flush=True)
     if joint_limits is not None:
         print(f"Range guard: {args.joint_limits} +-{args.range_margin:g} deg", flush=True)
+    # The client always works in the robot frame; an adapter trained on SO-101-converted data needs
+    # the server to convert (cloud/server.py does that by itself). Show it before the arm moves.
+    health = server_health(args.url)
+    print(describe_server(health), flush=True)
+    print(f"Task: {args.task}", flush=True)  # the launchers' banner shows only the default task
+    mismatch = None if args.no_range_guard else frame_mismatch(args.joint_limits, health)
+    if mismatch:
+        if args.execute and not args.fake_robot and not args.sim:
+            sys.exit(f"Not executing: {mismatch}")
+        print(f"WARNING: {mismatch}", flush=True)
     robot.connect()  # the real follower switches torque on and holds its position, also in dry-run
     try:
         if home_pose is not None:

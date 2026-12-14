@@ -1,7 +1,7 @@
 {
   "mode": "dataset",
-  "real_dataset": "..\\local\\V1SchachBauer_clean",
-  "sim_source": "..\\local\\V1SchachBauer_sim_20261202_225304",
+  "real_dataset": "H:\\Meine Ablage\\01_STUDIUM_HKA\\03_WS_26_27_Shenzhen\\Reinforcement_Learning\\FluxAction\\lerobot\\local\\V1SchachBauer_clean",
+  "sim_source": "H:\\Meine Ablage\\01_STUDIUM_HKA\\03_WS_26_27_Shenzhen\\Reinforcement_Learning\\FluxAction\\lerobot\\local\\V1SchachBauer_sim_20261211_011341",
   "every": 4,
   "av1_roundtrip": true,
   "splits": {
@@ -124,7 +124,7 @@
           "pass": true
         },
         "arm_silhouette_iou_scene": {
-          "value": 0.7238,
+          "value": 0.7243,
           "target": 0.85,
           "tolerance": ">= 0.85",
           "pass": false,
@@ -137,14 +137,14 @@
           "pass": true
         },
         "arm_silhouette_iou_wrist": {
-          "value": 0.445,
+          "value": 0.6816,
           "target": 0.85,
           "tolerance": ">= 0.85",
           "pass": false,
           "n_frames": 833
         },
         "board_corner_reproj_err_wrist_px": {
-          "value": 80.57,
+          "value": 6.76,
           "target": "<= 5.0",
           "tolerance": "<= 5.0 px",
           "pass": false
@@ -154,9 +154,9 @@
         "scene": {
           "mean_rgb": {
             "value": [
-              113.55,
-              86.8,
-              67.8
+              113.45,
+              86.75,
+              67.75
             ],
             "target": [
               110.3,
@@ -165,7 +165,7 @@
             ],
             "tolerance": "\u00b13.0",
             "pass": false,
-            "max_abs_diff": 3.25
+            "max_abs_diff": 3.15
           },
           "p5_rgb": {
             "value": [
@@ -185,7 +185,7 @@
           "p50_rgb": {
             "value": [
               108.0,
-              68.0,
+              67.0,
               46.0
             ],
             "target": [
@@ -195,7 +195,7 @@
             ],
             "tolerance": "\u00b15.0",
             "pass": true,
-            "max_abs_diff": 1.0
+            "max_abs_diff": 1.5
           },
           "p95_rgb": {
             "value": [
@@ -214,9 +214,9 @@
           },
           "white_ref_rgb": {
             "value": [
-              234.55,
-              215.0,
-              196.85
+              234.5,
+              214.95,
+              196.8
             ],
             "target": [
               241.45,
@@ -225,7 +225,7 @@
             ],
             "tolerance": "\u00b15.0",
             "pass": false,
-            "max_abs_diff": 7.75
+            "max_abs_diff": 7.8
           },
           "saturation_mean": {
             "value": 101.3,
@@ -235,17 +235,17 @@
             "abs_diff": 0.3
           },
           "laplacian_var": {
-            "value": 1989.9,
+            "value": 1989.5,
             "target": 1917.15,
             "tolerance": "\u00b115%",
             "pass": true,
-            "rel_err": 0.0379
+            "rel_err": 0.0377
           },
           "hf_energy_25_50_75": {
             "value": [
               0.1086,
               0.0363,
-              0.0143
+              0.0144
             ],
             "target": [
               0.1004,
@@ -260,7 +260,7 @@
             "value": [
               1.25,
               1.06,
-              1.185
+              1.19
             ],
             "target": [
               1.13,
@@ -289,15 +289,15 @@
           "radial_lum": {
             "value": [
               1.0,
-              0.9545,
-              0.9495,
-              0.959,
-              1.1675,
-              0.983,
-              0.8515,
-              0.855,
-              0.933,
-              0.9775
+              0.9595,
+              0.957,
+              0.9675,
+              1.1765,
+              0.9915,
+              0.8615,
+              0.8645,
+              0.942,
+              0.9785
             ],
             "target": [
               1.0,
@@ -313,22 +313,22 @@
             ],
             "tolerance": "\u00b10.05",
             "pass": true,
-            "max_abs_diff": 0.025
+            "max_abs_diff": 0.016
           },
           "av1_bitrate_mbps": {
-            "value": 5.371,
+            "value": 5.367,
             "target": 5.649,
             "tolerance": "\u00b120%",
             "pass": true,
-            "rel_err": 0.0491
+            "rel_err": 0.05
           }
         },
         "wrist": {
           "mean_rgb": {
             "value": [
-              91.85,
-              86.25,
-              82.7
+              90.1,
+              83.45,
+              79.55
             ],
             "target": [
               90.55,
@@ -336,8 +336,8 @@
               79.0
             ],
             "tolerance": "\u00b13.0",
-            "pass": false,
-            "max_abs_diff": 4.45
+            "pass": true,
+            "max_abs_diff": 1.65
           },
           "p5_rgb": {
             "value": [
@@ -356,9 +356,9 @@
           },
           "p50_rgb": {
             "value": [
-              61.0,
-              54.0,
-              42.5
+              65.5,
+              55.5,
+              44.0
             ],
             "target": [
               68.0,
@@ -366,14 +366,14 @@
               46.0
             ],
             "tolerance": "\u00b15.0",
-            "pass": false,
-            "max_abs_diff": 7.0
+            "pass": true,
+            "max_abs_diff": 3.0
           },
           "p95_rgb": {
             "value": [
-              231.0,
-              229.0,
-              229.0
+              235.0,
+              233.0,
+              232.0
             ],
             "target": [
               237.0,
@@ -381,14 +381,14 @@
               234.0
             ],
             "tolerance": "\u00b15.0",
-            "pass": false,
-            "max_abs_diff": 7.0
+            "pass": true,
+            "max_abs_diff": 3.0
           },
           "white_ref_rgb": {
             "value": [
-              228.95,
-              226.6,
-              226.95
+              234.1,
+              231.65,
+              230.95
             ],
             "target": [
               235.05,
@@ -396,28 +396,28 @@
               232.4
             ],
             "tolerance": "\u00b15.0",
-            "pass": false,
-            "max_abs_diff": 6.8
+            "pass": true,
+            "max_abs_diff": 1.75
           },
           "saturation_mean": {
-            "value": 62.9,
+            "value": 63.3,
             "target": 65.15,
             "tolerance": "\u00b15.0",
             "pass": true,
-            "abs_diff": 2.25
+            "abs_diff": 1.85
           },
           "laplacian_var": {
-            "value": 1060.4,
+            "value": 998.45,
             "target": 953.45,
             "tolerance": "\u00b115%",
             "pass": true,
-            "rel_err": 0.1122
+            "rel_err": 0.0472
           },
           "hf_energy_25_50_75": {
             "value": [
-              0.0348,
-              0.0105,
-              0.0037
+              0.0338,
+              0.009,
+              0.003
             ],
             "target": [
               0.0381,
@@ -425,14 +425,14 @@
               0.0027
             ],
             "tolerance": "\u00b115%",
-            "pass": false,
-            "max_rel_err": 0.3704
+            "pass": true,
+            "max_rel_err": 0.1129
           },
           "spatial_noise_rgb": {
             "value": [
-              1.495,
-              1.44,
-              1.545
+              1.525,
+              1.47,
+              1.555
             ],
             "target": [
               1.295,
@@ -441,13 +441,13 @@
             ],
             "tolerance": "\u00b115%",
             "pass": false,
-            "max_rel_err": 0.2414
+            "max_rel_err": 0.2672
           },
           "temporal_noise_rgb": {
             "value": [
-              2.125,
               1.985,
-              2.22
+              1.85,
+              2.085
             ],
             "target": [
               2.18,
@@ -455,21 +455,21 @@
               2.08
             ],
             "tolerance": "\u00b115%",
-            "pass": false,
-            "max_rel_err": 0.2329
+            "pass": true,
+            "max_rel_err": 0.1491
           },
           "radial_lum": {
             "value": [
               1.0,
-              0.818,
-              0.741,
-              0.6165,
-              0.621,
-              0.582,
-              0.5985,
-              0.6235,
-              0.5685,
-              0.314
+              0.873,
+              0.7425,
+              0.5495,
+              0.6195,
+              0.6055,
+              0.593,
+              0.5935,
+              0.5755,
+              0.4405
             ],
             "target": [
               1.0,
@@ -485,14 +485,14 @@
             ],
             "tolerance": "\u00b10.05",
             "pass": false,
-            "max_abs_diff": 0.139
+            "max_abs_diff": 0.108
           },
           "av1_bitrate_mbps": {
-            "value": 3.638,
+            "value": 3.909,
             "target": 4.423,
             "tolerance": "\u00b120%",
             "pass": true,
-            "rel_err": 0.1776
+            "rel_err": 0.1163
           }
         }
       },
@@ -511,36 +511,36 @@
           "pass": true
         },
         "white_piece_br_tint_wrist": {
-          "value": 0.75,
+          "value": 0.0,
           "target": 3.25,
           "tolerance": "abs(sim-real) <= 10 and sim <= 5",
           "pass": true,
-          "excess_br": -2.5
+          "excess_br": -3.25
         },
         "rect_artifact_score_wrist": {
-          "value": 0.0083,
+          "value": 0.0128,
           "target": 0.0065,
           "tolerance": "<= max(real*2.5, 0.015)",
           "pass": true
         },
         "shadow_direction_deg": {
-          "value": -2.54,
-          "target": -3.74,
+          "value": -3.98,
+          "target": -2.24,
           "tolerance": "\u00b125 deg",
           "pass": true,
-          "abs_diff_deg": 1.2
+          "abs_diff_deg": 1.75
         },
         "shadow_penumbra_mm": {
-          "value": 1.04,
-          "target": 1.0,
+          "value": 1.21,
+          "target": 1.28,
           "tolerance": "\u00b140%",
           "pass": true,
-          "rel_err": 0.04
+          "rel_err": 0.054
         }
       },
       "summary": {
-        "passed": 26,
-        "failed": 15,
+        "passed": 32,
+        "failed": 9,
         "skipped": 0,
         "all_passed": false
       }
@@ -661,27 +661,27 @@
           "pass": true
         },
         "arm_silhouette_iou_scene": {
-          "value": 0.7083,
+          "value": 0.7093,
           "target": 0.85,
           "tolerance": ">= 0.85",
           "pass": false,
           "n_frames": 342
         },
         "board_corner_reproj_err_scene_px": {
-          "value": 1.11,
+          "value": 1.0,
           "target": "<= 3.0",
           "tolerance": "<= 3.0 px",
           "pass": true
         },
         "arm_silhouette_iou_wrist": {
-          "value": 0.4243,
+          "value": 0.6279,
           "target": 0.85,
           "tolerance": ">= 0.85",
           "pass": false,
           "n_frames": 342
         },
         "board_corner_reproj_err_wrist_px": {
-          "value": 240.64,
+          "value": 39.21,
           "target": "<= 5.0",
           "tolerance": "<= 5.0 px",
           "pass": false
@@ -751,9 +751,9 @@
           },
           "white_ref_rgb": {
             "value": [
-              235.0,
-              215.7,
-              197.4
+              235.1,
+              215.8,
+              197.5
             ],
             "target": [
               241.8,
@@ -762,7 +762,7 @@
             ],
             "tolerance": "\u00b15.0",
             "pass": false,
-            "max_abs_diff": 7.2
+            "max_abs_diff": 7.1
           },
           "saturation_mean": {
             "value": 101.5,
@@ -772,17 +772,17 @@
             "abs_diff": 1.1
           },
           "laplacian_var": {
-            "value": 1942.6,
+            "value": 1930.8,
             "target": 1907.2,
             "tolerance": "\u00b115%",
             "pass": true,
-            "rel_err": 0.0186
+            "rel_err": 0.0124
           },
           "hf_energy_25_50_75": {
             "value": [
-              0.1058,
-              0.0353,
-              0.014
+              0.1055,
+              0.0351,
+              0.0139
             ],
             "target": [
               0.0966,
@@ -791,13 +791,13 @@
             ],
             "tolerance": "\u00b115%",
             "pass": false,
-            "max_rel_err": 0.1941
+            "max_rel_err": 0.1986
           },
           "spatial_noise_rgb": {
             "value": [
               1.25,
               1.06,
-              1.18
+              1.19
             ],
             "target": [
               1.11,
@@ -826,15 +826,15 @@
           "radial_lum": {
             "value": [
               1.0,
-              0.943,
-              0.943,
+              0.941,
+              0.94,
               0.958,
-              1.218,
-              1.022,
-              0.883,
-              0.888,
-              0.946,
-              0.99
+              1.22,
+              1.02,
+              0.881,
+              0.887,
+              0.945,
+              0.989
             ],
             "target": [
               1.0,
@@ -850,22 +850,22 @@
             ],
             "tolerance": "\u00b10.05",
             "pass": false,
-            "max_abs_diff": 0.12
+            "max_abs_diff": 0.122
           },
           "av1_bitrate_mbps": {
-            "value": 5.358,
+            "value": 5.36,
             "target": 5.688,
             "tolerance": "\u00b120%",
             "pass": true,
-            "rel_err": 0.0581
+            "rel_err": 0.0578
           }
         },
         "wrist": {
           "mean_rgb": {
             "value": [
-              97.2,
-              89.2,
-              84.5
+              93.0,
+              84.9,
+              79.8
             ],
             "target": [
               93.0,
@@ -873,8 +873,8 @@
               79.7
             ],
             "tolerance": "\u00b13.0",
-            "pass": false,
-            "max_abs_diff": 5.4
+            "pass": true,
+            "max_abs_diff": 1.1
           },
           "p5_rgb": {
             "value": [
@@ -893,9 +893,9 @@
           },
           "p50_rgb": {
             "value": [
-              121.0,
-              105.0,
-              85.0
+              99.0,
+              82.0,
+              62.0
             ],
             "target": [
               83.0,
@@ -904,13 +904,13 @@
             ],
             "tolerance": "\u00b15.0",
             "pass": false,
-            "max_abs_diff": 38.0
+            "max_abs_diff": 16.0
           },
           "p95_rgb": {
             "value": [
-              228.0,
-              223.0,
-              223.0
+              234.0,
+              231.0,
+              231.0
             ],
             "target": [
               237.0,
@@ -918,14 +918,14 @@
               234.0
             ],
             "tolerance": "\u00b15.0",
-            "pass": false,
-            "max_abs_diff": 12.0
+            "pass": true,
+            "max_abs_diff": 4.0
           },
           "white_ref_rgb": {
             "value": [
-              225.5,
-              222.7,
-              223.3
+              232.0,
+              229.4,
+              228.9
             ],
             "target": [
               234.0,
@@ -933,28 +933,28 @@
               231.7
             ],
             "tolerance": "\u00b15.0",
-            "pass": false,
-            "max_abs_diff": 9.7
+            "pass": true,
+            "max_abs_diff": 3.0
           },
           "saturation_mean": {
-            "value": 63.1,
+            "value": 66.5,
             "target": 71.9,
             "tolerance": "\u00b15.0",
             "pass": false,
-            "abs_diff": 8.8
+            "abs_diff": 5.4
           },
           "laplacian_var": {
-            "value": 903.2,
+            "value": 872.5,
             "target": 770.3,
             "tolerance": "\u00b115%",
-            "pass": false,
-            "rel_err": 0.1725
+            "pass": true,
+            "rel_err": 0.1327
           },
           "hf_energy_25_50_75": {
             "value": [
-              0.0308,
-              0.0094,
-              0.0035
+              0.0321,
+              0.0084,
+              0.0028
             ],
             "target": [
               0.0329,
@@ -962,14 +962,14 @@
               0.0025
             ],
             "tolerance": "\u00b115%",
-            "pass": false,
-            "max_rel_err": 0.4
+            "pass": true,
+            "max_rel_err": 0.1351
           },
           "spatial_noise_rgb": {
             "value": [
-              1.53,
-              1.49,
-              1.58
+              1.52,
+              1.47,
+              1.55
             ],
             "target": [
               1.29,
@@ -978,13 +978,13 @@
             ],
             "tolerance": "\u00b115%",
             "pass": false,
-            "max_rel_err": 0.2845
+            "max_rel_err": 0.2672
           },
           "temporal_noise_rgb": {
             "value": [
-              2.23,
-              2.09,
-              2.32
+              2.11,
+              1.96,
+              2.17
             ],
             "target": null,
             "tolerance": "\u00b115%",
@@ -993,15 +993,15 @@
           "radial_lum": {
             "value": [
               1.0,
-              0.868,
-              0.732,
-              0.68,
-              0.709,
-              0.694,
-              0.696,
-              0.695,
-              0.621,
-              0.338
+              0.864,
+              0.7,
+              0.509,
+              0.586,
+              0.655,
+              0.631,
+              0.644,
+              0.615,
+              0.434
             ],
             "target": [
               1.0,
@@ -1017,14 +1017,14 @@
             ],
             "tolerance": "\u00b10.05",
             "pass": false,
-            "max_abs_diff": 0.206
+            "max_abs_diff": 0.162
           },
           "av1_bitrate_mbps": {
-            "value": 3.438,
+            "value": 3.737,
             "target": 4.374,
             "tolerance": "\u00b120%",
-            "pass": false,
-            "rel_err": 0.2141
+            "pass": true,
+            "rel_err": 0.1457
           }
         }
       },
@@ -1043,36 +1043,36 @@
           "pass": true
         },
         "white_piece_br_tint_wrist": {
-          "value": 0.0,
+          "value": -1.0,
           "target": 4.0,
           "tolerance": "abs(sim-real) <= 10 and sim <= 5",
           "pass": true,
-          "excess_br": -4.0
+          "excess_br": -5.0
         },
         "rect_artifact_score_wrist": {
-          "value": 0.0085,
+          "value": 0.0125,
           "target": 0.007,
           "tolerance": "<= max(real*2.5, 0.015)",
           "pass": true
         },
         "shadow_direction_deg": {
-          "value": -2.47,
-          "target": -1.48,
+          "value": -3.16,
+          "target": -1.54,
           "tolerance": "\u00b125 deg",
           "pass": true,
-          "abs_diff_deg": 0.99
+          "abs_diff_deg": 1.62
         },
         "shadow_penumbra_mm": {
-          "value": 1.07,
+          "value": 1.28,
           "target": 0.84,
           "tolerance": "\u00b140%",
-          "pass": true,
-          "rel_err": 0.274
+          "pass": false,
+          "rel_err": 0.524
         }
       },
       "summary": {
-        "passed": 22,
-        "failed": 18,
+        "passed": 27,
+        "failed": 13,
         "skipped": 1,
         "all_passed": false
       }
@@ -1199,27 +1199,27 @@
           "pass": true
         },
         "arm_silhouette_iou_scene": {
-          "value": 0.72,
+          "value": 0.7203,
           "target": 0.85,
           "tolerance": ">= 0.85",
           "pass": false,
           "n_frames": 1175
         },
         "board_corner_reproj_err_scene_px": {
-          "value": 0.92,
+          "value": 0.99,
           "target": "<= 3.0",
           "tolerance": "<= 3.0 px",
           "pass": true
         },
         "arm_silhouette_iou_wrist": {
-          "value": 0.4393,
+          "value": 0.6668,
           "target": 0.85,
           "tolerance": ">= 0.85",
           "pass": false,
           "n_frames": 1175
         },
         "board_corner_reproj_err_wrist_px": {
-          "value": 141.27,
+          "value": 6.76,
           "target": "<= 5.0",
           "tolerance": "<= 5.0 px",
           "pass": false
@@ -1229,7 +1229,7 @@
         "scene": {
           "mean_rgb": {
             "value": [
-              113.6,
+              113.5,
               86.8,
               67.8
             ],
@@ -1240,7 +1240,7 @@
             ],
             "tolerance": "\u00b13.0",
             "pass": false,
-            "max_abs_diff": 3.5
+            "max_abs_diff": 3.4
           },
           "p5_rgb": {
             "value": [
@@ -1260,7 +1260,7 @@
           "p50_rgb": {
             "value": [
               108.0,
-              68.0,
+              67.0,
               46.0
             ],
             "target": [
@@ -1270,7 +1270,7 @@
             ],
             "tolerance": "\u00b15.0",
             "pass": true,
-            "max_abs_diff": 0.0
+            "max_abs_diff": 1.0
           },
           "p95_rgb": {
             "value": [
@@ -1310,11 +1310,11 @@
             "abs_diff": 0.7
           },
           "laplacian_var": {
-            "value": 1956.7,
+            "value": 1949.5,
             "target": 1913.9,
             "tolerance": "\u00b115%",
             "pass": true,
-            "rel_err": 0.0224
+            "rel_err": 0.0186
           },
           "hf_energy_25_50_75": {
             "value": [
@@ -1335,7 +1335,7 @@
             "value": [
               1.25,
               1.06,
-              1.18
+              1.19
             ],
             "target": [
               1.12,
@@ -1364,15 +1364,15 @@
           "radial_lum": {
             "value": [
               1.0,
-              0.943,
-              0.943,
-              0.958,
-              1.185,
-              0.991,
-              0.863,
-              0.871,
-              0.935,
-              0.99
+              0.955,
+              0.951,
+              0.967,
+              1.2,
+              1.003,
+              0.869,
+              0.873,
+              0.945,
+              0.989
             ],
             "target": [
               1.0,
@@ -1388,22 +1388,22 @@
             ],
             "tolerance": "\u00b10.05",
             "pass": false,
-            "max_abs_diff": 0.063
+            "max_abs_diff": 0.051
           },
           "av1_bitrate_mbps": {
-            "value": 5.37,
+            "value": 5.36,
             "target": 5.657,
             "tolerance": "\u00b120%",
             "pass": true,
-            "rel_err": 0.0506
+            "rel_err": 0.0525
           }
         },
         "wrist": {
           "mean_rgb": {
             "value": [
-              92.8,
-              86.5,
-              83.0
+              91.4,
+              83.7,
+              79.8
             ],
             "target": [
               92.4,
@@ -1411,8 +1411,8 @@
               79.4
             ],
             "tolerance": "\u00b13.0",
-            "pass": false,
-            "max_abs_diff": 4.3
+            "pass": true,
+            "max_abs_diff": 1.5
           },
           "p5_rgb": {
             "value": [
@@ -1431,9 +1431,9 @@
           },
           "p50_rgb": {
             "value": [
-              82.0,
-              72.0,
-              57.0
+              75.0,
+              64.0,
+              50.0
             ],
             "target": [
               74.0,
@@ -1441,14 +1441,14 @@
               48.0
             ],
             "tolerance": "\u00b15.0",
-            "pass": false,
-            "max_abs_diff": 9.0
+            "pass": true,
+            "max_abs_diff": 2.0
           },
           "p95_rgb": {
             "value": [
-              231.0,
-              229.0,
-              229.0
+              235.0,
+              233.0,
+              231.0
             ],
             "target": [
               237.0,
@@ -1456,14 +1456,14 @@
               234.0
             ],
             "tolerance": "\u00b15.0",
-            "pass": false,
-            "max_abs_diff": 7.0
+            "pass": true,
+            "max_abs_diff": 3.0
           },
           "white_ref_rgb": {
             "value": [
-              228.7,
-              226.3,
-              226.6
+              233.6,
+              231.3,
+              230.5
             ],
             "target": [
               234.8,
@@ -1471,28 +1471,28 @@
               232.0
             ],
             "tolerance": "\u00b15.0",
-            "pass": false,
-            "max_abs_diff": 6.8
+            "pass": true,
+            "max_abs_diff": 1.8
           },
           "saturation_mean": {
-            "value": 62.9,
+            "value": 63.6,
             "target": 65.4,
             "tolerance": "\u00b15.0",
             "pass": true,
-            "abs_diff": 2.5
+            "abs_diff": 1.8
           },
           "laplacian_var": {
-            "value": 1009.8,
+            "value": 895.3,
             "target": 880.1,
             "tolerance": "\u00b115%",
             "pass": true,
-            "rel_err": 0.1474
+            "rel_err": 0.0173
           },
           "hf_energy_25_50_75": {
             "value": [
               0.0336,
-              0.0102,
-              0.0036
+              0.009,
+              0.003
             ],
             "target": [
               0.0367,
@@ -1501,12 +1501,12 @@
             ],
             "tolerance": "\u00b115%",
             "pass": false,
-            "max_rel_err": 0.3846
+            "max_rel_err": 0.1538
           },
           "spatial_noise_rgb": {
             "value": [
-              1.5,
-              1.45,
+              1.52,
+              1.47,
               1.55
             ],
             "target": [
@@ -1516,13 +1516,13 @@
             ],
             "tolerance": "\u00b115%",
             "pass": false,
-            "max_rel_err": 0.25
+            "max_rel_err": 0.2672
           },
           "temporal_noise_rgb": {
             "value": [
-              2.13,
               1.99,
-              2.22
+              1.86,
+              2.09
             ],
             "target": [
               2.18,
@@ -1531,20 +1531,20 @@
             ],
             "tolerance": "\u00b115%",
             "pass": false,
-            "max_rel_err": 0.236
+            "max_rel_err": 0.1553
           },
           "radial_lum": {
             "value": [
               1.0,
-              0.837,
-              0.739,
+              0.864,
+              0.727,
+              0.523,
+              0.607,
+              0.645,
+              0.631,
               0.628,
-              0.624,
-              0.594,
-              0.62,
-              0.642,
-              0.569,
-              0.32
+              0.584,
+              0.434
             ],
             "target": [
               1.0,
@@ -1560,14 +1560,14 @@
             ],
             "tolerance": "\u00b10.05",
             "pass": false,
-            "max_abs_diff": 0.159
+            "max_abs_diff": 0.103
           },
           "av1_bitrate_mbps": {
-            "value": 3.618,
+            "value": 3.871,
             "target": 4.41,
             "tolerance": "\u00b120%",
             "pass": true,
-            "rel_err": 0.1796
+            "rel_err": 0.1223
           }
         }
       },
@@ -1586,36 +1586,36 @@
           "pass": true
         },
         "white_piece_br_tint_wrist": {
-          "value": 0.5,
+          "value": 0.0,
           "target": 3.5,
           "tolerance": "abs(sim-real) <= 10 and sim <= 5",
           "pass": true,
-          "excess_br": -3.0
+          "excess_br": -3.5
         },
         "rect_artifact_score_wrist": {
-          "value": 0.0084,
+          "value": 0.0125,
           "target": 0.007,
           "tolerance": "<= max(real*2.5, 0.015)",
           "pass": true
         },
         "shadow_direction_deg": {
-          "value": -2.47,
-          "target": -1.54,
+          "value": -3.66,
+          "target": -1.56,
           "tolerance": "\u00b125 deg",
           "pass": true,
-          "abs_diff_deg": 0.93
+          "abs_diff_deg": 2.1
         },
         "shadow_penumbra_mm": {
-          "value": 1.07,
-          "target": 0.89,
+          "value": 1.24,
+          "target": 1.1,
           "tolerance": "\u00b140%",
           "pass": true,
-          "rel_err": 0.202
+          "rel_err": 0.127
         }
       },
       "summary": {
-        "passed": 26,
-        "failed": 15,
+        "passed": 30,
+        "failed": 11,
         "skipped": 0,
         "all_passed": false
       }

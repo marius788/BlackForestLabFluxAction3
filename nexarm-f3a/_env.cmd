@@ -13,7 +13,10 @@ rem ---- Dataset name prefix (a timestamp is appended per recording session) and
 set "F3A_DATASET=nexarm_f3a_stack_boxes"
 set "F3A_TARGET_EPISODES=20"
 rem ---- Default English task instruction and inference server URL for FLUX 3 Action ----
-set "F3A_TASK=move the white pawn two squares forward"
+rem The adapter trained on Mario12355/nexarm_chess_v2_so101 knows exactly these three instructions:
+rem   move the white pawn from d2 to d4 / from e2 to e4 / from f2 to f4
+rem Another one per run: 7-inference-dryrun.cmd --task "move the white pawn from d2 to d4"
+set "F3A_TASK=move the white pawn from e2 to e4"
 set "F3A_SERVER_URL=http://127.0.0.1:8000"
 rem ---- Live camera view in the browser during teleoperation / recording: 0 = off, 1 = on ----
 rem tools\live_view.py: the control loop only hands over the newest frames, a slow or closed browser

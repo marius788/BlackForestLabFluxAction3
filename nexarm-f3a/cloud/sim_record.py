@@ -50,6 +50,7 @@ from lerobot.configs.video import RGBEncoderConfig  # noqa: E402
 from lerobot.datasets.lerobot_dataset import LeRobotDataset  # noqa: E402
 
 import sim as sim_module  # noqa: E402
+from joint_map import JointMap, dataset_mapping  # noqa: E402
 from sim import (  # noqa: E402
     DEFAULT_CAMERA_CONFIG,
     DEFAULT_CONFIG,
@@ -316,6 +317,41 @@ def _apply_initial_episode_state(
     return detected_layout
 
 
+def replay_camera_config(source: Path, path: Path | None = None, *, drive: str = "state") -> dict:
+    """Select the recording session's board, cameras, lighting and contact geometry."""
+    from sim_camera import load_config
+
+    cfg = load_config(path or DEFAULT_CAMERA_CONFIG, dataset=source.resolve().name)
+    # Measured state already contains the response delay of the real servos.
+    if drive == "action" and "action_dynamics" in cfg:
+        cfg.setdefault("physics", {}).update(cfg["action_dynamics"])
+    return cfg
+
+
+def replay_mapping(source: Path, info: dict) -> JointMap | None:
+    """Only translate at the simulator boundary. Dataset labels stay in the source frame."""
+    path = dataset_mapping(source)
+    if path is None:
+        if "so101" in source.name.lower():
+            raise ValueError(f"{source}: missing meta/so101_mapping.json")
+        return None
+    for key in ("observation.state", "action"):
+        if info["features"][key]["names"] != KEYS:
+            raise ValueError(f"{key}: unexpected joint order, expected {KEYS}")
+    return JointMap.load(path)
+
+
+def robot_values(values: np.ndarray, mapping: JointMap | None) -> np.ndarray:
+    if mapping is None:
+        return values
+    return np.asarray([mapping.to_robot(row) for row in values])
+
+
+def measured_state(robot: MujocoRobot, mapping: JointMap | None) -> np.ndarray:
+    state = robot.from_sim(robot.data.qpos[robot.qpos])
+    return np.asarray(mapping.to_model(state) if mapping else state, dtype=np.float32)
+
+
 def _resolve_drive_mode(drive: str) -> str:
     if drive != "auto":
         return drive
@@ -362,9 +398,13 @@ def _render_episode_worker(
     real_states = np.stack(ep_df["observation.state"].to_numpy()).astype(np.float32)
     task_indices = ep_df["task_index"].to_numpy(dtype=np.int64)
     tasks = [task_map.get(int(ti), str(ep_row["tasks"][0])) for ti in task_indices]
-    commands = real_states if drive_mode == "state" else actions
+    mapping = replay_mapping(source, ref_info)
+    real_states = robot_values(real_states, mapping)
+    commands = real_states if drive_mode == "state" else robot_values(actions, mapping)
 
-    cam_cfg_arg: Path | bool | None = False if raw_render else (Path(camera_config_str) if camera_config_str else None)
+    cam_cfg_arg = False if raw_render else replay_camera_config(
+        source, Path(camera_config_str) if camera_config_str else None, drive=drive_mode
+    )
     robot = MujocoRobot(
         scene=Path(scene_str),
         video=None,
@@ -390,7 +430,7 @@ def _render_episode_worker(
         render_fn = robot.render_delayed if hasattr(robot, "render_delayed") else robot.render
         with scene_path.open("wb") as sf, wrist_path.open("wb") as wf:
             for i in range(n_frames):
-                sim_states[i] = np.asarray(robot.from_sim(robot.data.qpos[robot.qpos]), dtype=np.float32)
+                sim_states[i] = measured_state(robot, mapping)
                 out_scene = np.ascontiguousarray(render_fn("scene"), dtype=np.uint8)
                 out_wrist = np.ascontiguousarray(render_fn("wrist"), dtype=np.uint8)
                 sz = zlib.compress(out_scene.tobytes(), level=1)
@@ -470,6 +510,7 @@ def replay_and_export(
     """Replay selected episodes in MuJoCo and write a LeRobot v3.0 dataset + sibling provenance JSON."""
     source = Path(source).resolve()
     ref_info, episodes_df, task_map = load_reference_metadata(source)
+    mapping = replay_mapping(source, ref_info)
 
     available_eps = [int(x) for x in episodes_df["episode_index"].tolist()]
     selected_eps = available_eps if episodes is None else list(episodes)
@@ -488,6 +529,14 @@ def replay_and_export(
     drive_mode = _resolve_drive_mode(drive)
     latency = _resolve_camera_latency(camera_latency_frames)
     effective_workers = 1 if (workers <= 1 or len(selected_eps) <= 1) else min(int(workers), len(selected_eps))
+
+    print(
+        f"  Quelle: {source}\n"
+        f"  Szene:  {Path(scene).resolve()}\n"
+        f"  Ziel:   {target_dir.resolve()}\n"
+        f"  Episoden: {selected_eps} (drive={drive_mode})",
+        flush=True,
+    )
 
     # Pre-sync chess XML assets once before spawning parallel workers to avoid copy races.
     resolved_scene = sim_module.resolve_scene_path(Path(scene))
@@ -554,7 +603,7 @@ def replay_and_export(
             shutil.rmtree(shard_root, ignore_errors=True)
             dataset.finalize()
     else:
-        cam_cfg_arg: Path | bool | None = False if raw_render else camera_config
+        cam_cfg_arg = False if raw_render else replay_camera_config(source, camera_config, drive=drive_mode)
         robot = MujocoRobot(
             scene=resolved_scene,
             video=None,
@@ -575,7 +624,8 @@ def replay_and_export(
                 actions = np.stack(ep_df["action"].to_numpy()).astype(np.float32)
                 real_states = np.stack(ep_df["observation.state"].to_numpy()).astype(np.float32)
                 task_indices = ep_df["task_index"].to_numpy(dtype=np.int64)
-                commands = real_states if drive_mode == "state" else actions
+                real_states = robot_values(real_states, mapping)
+                commands = real_states if drive_mode == "state" else robot_values(actions, mapping)
 
                 _seed_robot_cameras(robot, seed=seed, episode_index=ep_idx)
                 real_scene_f0 = _read_episode_scene_frame0(source, ep_row, ref_info)
@@ -585,7 +635,7 @@ def replay_and_export(
 
                 render_fn = robot.render_delayed if hasattr(robot, "render_delayed") else robot.render
                 for i in range(len(ep_df)):
-                    sim_state = np.asarray(robot.from_sim(robot.data.qpos[robot.qpos]), dtype=np.float32)
+                    sim_state = measured_state(robot, mapping)
                     out_scene = np.ascontiguousarray(render_fn("scene"), dtype=np.uint8)
                     out_wrist = np.ascontiguousarray(render_fn("wrist"), dtype=np.uint8)
 
@@ -615,7 +665,10 @@ def replay_and_export(
     for mp4_path in sorted((target_dir / "videos").rglob("*.mp4")):
         _normalize_mp4_timescale(mp4_path, timescale=90000)
 
+    if mapping:
+        shutil.copyfile(mapping.source, target_dir / "meta" / Path(mapping.source).name)
     commit, is_dirty = git_info()
+    cfg = {} if raw_render else replay_camera_config(source, camera_config, drive=drive_mode)
     prov = {
         "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
         "git_commit": commit,
@@ -624,6 +677,10 @@ def replay_and_export(
         "sim_camera_path": None if raw_render else str(Path(camera_config).resolve()) if camera_config else None,
         "seed": int(seed),
         "source_dataset": str(source),
+        "joint_mapping_sha256": sha256_file(Path(mapping.source)) if mapping else None,
+        "state_source": "simulated",
+        "board": cfg.get("board"),
+        "physics": cfg.get("physics"),
         "output_dataset": str(target_dir.resolve()),
         "episodes": [int(e) for e in selected_eps],
         "total_episodes": len(selected_eps),

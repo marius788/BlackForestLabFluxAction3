@@ -1,12 +1,13 @@
 """Replay a recorded episode in the MuJoCo chess scene and put real and sim frames side by side.
 
-Writes a side-by-side video (real scene | sim scene / real wrist | sim wrist) and a contact
-sheet PNG with a few moments, so the visual sim-to-real gap can be judged by eye.
+Writes a side-by-side video (real scene | sim scene / real wrist | sim wrist) and PNGs
+at selected moments. Pass --rendered to inspect an existing export without re-rendering.
 
     python cloud/compare_sim_real.py --dataset ../local/V1SchachBauer_clean --episode 0
 """
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -16,7 +17,10 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sim import KEYS, MJCF_DIR, MujocoRobot  # noqa: E402
+from sim import DEFAULT_CAMERA_LATENCY_FRAMES, DEFAULT_CONFIG, SCHACH_DIR, MujocoRobot, replay_episode  # noqa: E402
+from sim_record import (  # noqa: E402
+    load_episode_dataframe, load_reference_metadata, provenance_path_for, replay_camera_config, replay_mapping, robot_values,
+)
 
 
 def episode_frames(root: Path, episode: pd.Series, camera: str, length: int) -> list[np.ndarray]:
@@ -48,7 +52,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--episode", type=int, default=0)
-    parser.add_argument("--scene", type=Path, default=MJCF_DIR / "chess_scene.xml")
+    parser.add_argument("--rendered", type=Path, help="sim_record export with sibling provenance JSON")
+    parser.add_argument("--scene", type=Path, default=SCHACH_DIR / "chess_scene.xml")
     parser.add_argument("--out", type=Path, default=Path("simulation_data/03_calibrated_comparison"))
     parser.add_argument("--moments", type=int, default=5)
     parser.add_argument("--use-state", action="store_true", help="replay observation.state instead of action")
@@ -57,38 +62,53 @@ def main():
     parser.add_argument("--camera-config", type=Path, default=None, help="path to sim_camera.json")
     args = parser.parse_args()
 
-    episodes = pd.read_parquet(args.dataset / "meta/episodes/chunk-000/file-000.parquet")
+    info, episodes, _ = load_reference_metadata(args.dataset)
+    mapping = replay_mapping(args.dataset, info)
     episode = episodes[episodes["episode_index"] == args.episode].iloc[0]
-    data = pd.read_parquet(args.dataset / "data/chunk-000/file-000.parquet")
-    data = data[data["episode_index"] == args.episode].sort_values("frame_index")
-    column = "observation.state" if args.use_state else "action"
-    commands = np.stack(data[column].to_numpy())
-    length = len(commands)
+    data = load_episode_dataframe(args.dataset, episode, info)
+    length = len(data)
+    if args.rendered:
+        if args.use_state or args.raw or args.av1_roundtrip or args.camera_config:
+            parser.error("Render options cannot be used with --rendered")
+        provenance = json.loads(provenance_path_for(args.rendered).read_text(encoding="utf-8"))
+        if Path(provenance["source_dataset"]).resolve() != args.dataset.resolve():
+            parser.error("The export was made from a different source path")
+        if args.episode not in provenance["episodes"]:
+            parser.error("Source episode missing from the export")
+        sim_idx = provenance["episodes"].index(args.episode)
+        _, sim_eps, _ = load_reference_metadata(args.rendered)
+        sim_ep = sim_eps[sim_eps["episode_index"] == sim_idx].iloc[0]
+        length = int(sim_ep["length"])
 
     real_scene = episode_frames(args.dataset, episode, "scene", length)
     real_wrist = episode_frames(args.dataset, episode, "wrist", length)
-    length = min(length, len(real_scene), len(real_wrist))
-    print(f"episode {args.episode}: {length} frames, replaying {column}")
-
-    robot = MujocoRobot(args.scene, video=None, fps=30, camera_config=False if args.raw else args.camera_config)
-    robot.connect()
-    # start the sim in the recorded first pose instead of START
-    first = robot.to_sim(list(np.stack(data["observation.state"].to_numpy())[0]))
-    robot.data.qpos[robot.qpos] = first
-    robot.data.qpos[robot.model.joint("left_jaw_slide_joint").qposadr[0]] = first[5]
-    robot.data.ctrl[:] = first
-    import mujoco
-
-    mujoco.mj_forward(robot.model, robot.data)
+    if not length or len(real_scene) != length or len(real_wrist) != length:
+        raise ValueError("Incomplete reference video")
+    if args.rendered:
+        sims = {cam: episode_frames(args.rendered, sim_ep, cam, length) for cam in ("scene", "wrist")}
+        if any(len(frames) != length for frames in sims.values()):
+            raise ValueError("Incomplete simulation video")
+    else:
+        robot = MujocoRobot(
+            args.scene, fps=30, config_path=DEFAULT_CONFIG,
+            camera_config=False if args.raw else replay_camera_config(
+                args.dataset, args.camera_config, drive="state" if args.use_state else "action"
+            ),
+            camera_latency_frames=DEFAULT_CAMERA_LATENCY_FRAMES,
+        )
+        robot.connect()
+        try:
+            result = replay_episode(
+                robot, robot_values(np.stack(data["observation.state"]), mapping),
+                robot_values(np.stack(data["action"]), mapping), real_scene_frame0=real_scene[0],
+                drive_mode="state" if args.use_state else "action",
+            )
+            sims = {cam: result[cam] for cam in ("scene", "wrist")}
+        finally:
+            robot.disconnect()
 
     args.out.mkdir(parents=True, exist_ok=True)
     video_path = args.out / f"episode_{args.episode:03d}_real_vs_sim.mp4"
-    sims = {"scene": [], "wrist": []}
-    for i in range(length):
-        for cam in sims:
-            sims[cam].append(robot.render(cam))
-        robot.send_action(dict(zip(KEYS, commands[i].tolist(), strict=True)))
-    robot.disconnect()
     if args.av1_roundtrip and not args.raw:
         from sim_camera import codec_roundtrip
 

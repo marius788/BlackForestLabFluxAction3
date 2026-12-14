@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "status": "final",
+  "target_checkpoint": {
+    "repo_id": "black-forest-labs/flux-3-action-so101",
+    "revision": "e2584b2698e3b88368854976e354af87ec9893c6"
+  },
+  "source_calibration": "calibration/follower/follower.json",
+  "formula": "q_so101 = s * k * q_nexarm + o",
+  "inverse_formula": "q_nexarm = clamp((q_so101 - o) / (s * k), nexarm_limits)",
+  "known_limitations": [
+    "wrist_roll: at CAD zero, NexArm parallel jaws open left-right whereas SO-101 jaws open in the sagittal plane (90 deg rotation). Kept o=-3.0 because community_dataset_v3 so101_follower wrist_roll means span ~95 deg (-52.4 to +42.9 deg), so the prior on roll is weak.",
+    "wrist_flex: o=0.0 preserves physical L-pose correspondence; straight-wrist park poses dip to p01=-2.99 deg vs checkpoint q01=+22.99 deg (normalized -1.71, safely inside FLUX 3 Action [-6, +6] clip).",
+    "gripper: k=1.0 kept because SO-101 uses a revolute scissor jaw (~84 mm tip arc, no official linear mm spec) vs NexArm 51 mm linear parallel jaw. Full open maps to 99.8% (normalized +3.98, inside [-6, +6] clip) vs checkpoint q99=40.32%."
+  ],
+  "joints": {
+    "shoulder_pan": {
+      "s": 1,
+      "k": 1.0,
+      "o": 1.1,
+      "nexarm_limits": [
+        -158.681319,
+        157.714286
+      ],
+      "provenance": "Sign s=+1 from URDF (-Z) == MJCF (-Z, SIGN=+1) == isolated video sweep (d->f CW from above). Offset o=+1.1 deg removes verified sim.py OFFSET[0]=-1.1 deg CAD home residual (V1SchachBauer_clean Ep 0-5).",
+      "ckpt_q01_q99": [
+        -37.97,
+        35.29
+      ],
+      "mapped_v2_state_p01_p99": [
+        -20.61,
+        13.5
+      ],
+      "in_ckpt_q01_q99": true
+    },
+    "shoulder_lift": {
+      "s": -1,
+      "k": 1.0,
+      "o": -4.7,
+      "nexarm_limits": [
+        -96.351648,
+        107.164835
+      ],
+      "provenance": "Sign s=-1 from URDF (+Left, forward/down) vs MJCF (-Left, SIGN=+1, backward) == rest/grasp video contrast (NexArm rest +106.6 / board grasp -34.5 vs SO-101 rest -98.8 / forward +10.5). Offset o=-4.7 deg aligns CAD L-pose upper-arm tilt from vertical (+9.29 deg in nexarm.xml vs +13.96 deg in so101_new_calib.urdf -> 9.29 - 13.96 = -4.67 deg).",
+      "ckpt_q01_q99": [
+        -99.32,
+        43.08
+      ],
+      "mapped_v2_state_p01_p99": [
+        -88.22,
+        27.83
+      ],
+      "in_ckpt_q01_q99": true
+    },
+    "elbow_flex": {
+      "s": -1,
+      "k": 1.0,
+      "o": 7.0,
+      "nexarm_limits": [
+        -86.153846,
+        167.384615
+      ],
+      "provenance": "Sign s=-1 from URDF (+Left, bend/fold) vs MJCF (-Left, SIGN=-1, extend upward) == rest/grasp video contrast (NexArm folded -86.2 / grasp -13.4 vs SO-101 folded +99.5 / extended -18.6). Offset o=+7.0 deg aligns CAD relative elbow bend at zero pose (80.78 deg in nexarm.xml vs 73.83 deg in so101_new_calib.urdf -> 80.78 - 73.83 = +6.95 deg).",
+      "ckpt_q01_q99": [
+        -45.78,
+        90.31
+      ],
+      "mapped_v2_state_p01_p99": [
+        4.8,
+        65.29
+      ],
+      "in_ckpt_q01_q99": true
+    },
+    "wrist_flex": {
+      "s": 1,
+      "k": 1.0,
+      "o": 0.0,
+      "nexarm_limits": [
+        -103.824176,
+        99.076923
+      ],
+      "provenance": "Sign s=+1 from URDF (+Left, pitch down) == MJCF (+Left, SIGN=+1) == videos (-9.8 straight -> +59.2 down vs SO-101 +2.2 -> +98.1). Offset o=0.0 deg preserves physical L-pose horizontal wrist correspondence (both ~90 deg from vertical).",
+      "ckpt_q01_q99": [
+        22.99,
+        95.7
+      ],
+      "mapped_v2_state_p01_p99": [
+        -2.99,
+        79.47
+      ],
+      "in_ckpt_q01_q99": false
+    },
+    "wrist_roll": {
+      "s": 1,
+      "k": 1.0,
+      "o": -3.0,
+      "nexarm_limits": [
+        -92.923077,
+        95.120879
+      ],
+      "provenance": "Sign s=+1 from URDF (-Forward) == MJCF (-Forward, SIGN=-1) == isolated video pairs (SO-101 ep=33 fi=80..140 CCW & NexArm 164223 ep=0 fi=250->700 wrist horizon CW => CCW). Offset o=-3.0 deg removes verified sim.py OFFSET[4]=+3.0 deg (V1SchachBauer_clean Ep 0-5); physical 90 deg jaw-plane rotation vs SO-101 noted as limitation.",
+      "ckpt_q01_q99": [
+        -68.71,
+        17.75
+      ],
+      "mapped_v2_state_p01_p99": [
+        -28.76,
+        14.14
+      ],
+      "in_ckpt_q01_q99": true
+    },
+    "gripper": {
+      "s": -1,
+      "k": 1.0,
+      "o": 100.0,
+      "nexarm_limits": [
+        0.0,
+        100.0
+      ],
+      "provenance": "Polarity s=-1, o=100.0 (q_so101 = 100 - q_nexarm) verified on 165906 ep=8: holding pawn = 78.3% NexArm (board grasp median 86.8%) vs open = 29.6% NexArm, aligning to SO-101 0%=closed / 100%=open. Scale k=1.0 kept (SO-101 rotary scissor jaw has no official linear mm spec vs NexArm 51 mm parallel jaw).",
+      "ckpt_q01_q99": [
+        0.45,
+        40.32
+      ],
+      "mapped_v2_state_p01_p99": [
+        8.91,
+        99.82
+      ],
+      "mapped_v2_action_p01_p99": [
+        0.0,
+        100.0
+      ],
+      "in_ckpt_q01_q99": false
+    }
+  }
+}

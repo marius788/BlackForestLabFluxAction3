@@ -4,6 +4,49 @@ from __future__ import annotations
 
 from typing import Any
 
+
+class CameraLighting:
+    """Apply a camera's lighting to MuJoCo's transient draw list only.
+
+    update_scene rebuilds this list for each view. Do not change the shared
+    MjModel, or the same lights and finishes would appear on the wrist camera.
+    """
+
+    def __init__(self, model, params: dict):
+        import mujoco
+
+        self.geom_type = mujoco.mjtObj.mjOBJ_GEOM
+        # Active model lights follow the optional headlight in mjvScene.
+        names = ["headlight"] if model.vis.headlight.active else []
+        names.extend(model.light(i).name for i in range(model.nlight) if model.light(i).active[0])
+        self.lights = [params.get("lights", {}).get(name, {}) for name in names]
+        materials = params.get("materials", {})
+        geoms = params.get("geoms", {})
+        self.finishes = {}
+        for i in range(model.ngeom):
+            matid = model.geom_matid[i]
+            material = model.material(matid).name if matid >= 0 else ""
+            finish = geoms.get(model.geom(i).name, materials.get(material))
+            if finish:
+                self.finishes[i] = finish
+
+    def apply(self, scene):
+        for light, values in zip(scene.lights[:scene.nlight], self.lights, strict=True):
+            for key in ("dir", "ambient", "diffuse", "specular"):
+                if key in values:
+                    getattr(light, key)[:] = values[key]
+        for geom in scene.geoms[:scene.ngeom]:
+            if geom.objtype != self.geom_type:
+                continue
+            finish = self.finishes.get(geom.objid)
+            if finish:
+                if "rgb" in finish:
+                    geom.rgba[:3] = finish["rgb"]
+                if "specular" in finish:
+                    geom.specular = finish["specular"]
+                if "shininess" in finish:
+                    geom.shininess = finish["shininess"]
+
 DEFAULT_SKYBOX_RGB1 = [0.76, 0.75, 0.73]
 DEFAULT_SKYBOX_RGB2 = [0.60, 0.59, 0.57]
 

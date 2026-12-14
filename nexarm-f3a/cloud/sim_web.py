@@ -129,9 +129,29 @@ def make_demo_sweep_chunk(state: list[float], tick_time: float, n_steps: int = 3
 
 
 def make_demo_stack_chunk(
-    state: list[float], phase_idx: int, n_steps: int = 32, *, chess: bool = True
+    state: list[float], phase_idx: int, n_steps: int = 32, *, chess: bool = True, v2: bool = False
 ) -> tuple[list[list[float]], int]:
     """Multi-phase demonstration trajectory: Pawn e2->e4 on chess scene, or box stack on box scene."""
+    if chess and v2:
+        # Rounded NexArm poses from V2 training episode 33, resampled for the
+        # studio. Interpolate all joints together to preserve the approach.
+        waypoints = [
+            [-3.2, -3.0, -36.9, 49.1, -0.8, 29.9],
+            [-6.6, -10.5, -46.8, 35.6, -0.6, 29.9],
+            [-6.6, -18.8, -48.2, 28.7, -0.8, 32.1],
+            [-8.1, -20.0, -47.5, 29.9, -0.8, 83.3],
+            [-7.0, -16.0, -36.4, 48.4, 1.8, 83.3],
+            [-6.9, -24.3, -18.0, 59.1, 2.1, 83.3],
+            [-4.8, -33.1, -13.5, 58.9, 2.1, 83.3],
+            [-4.0, -32.0, -12.4, 62.2, 2.1, 84.7],
+            [-5.5, -28.0, -18.5, 49.1, 1.8, 84.7],
+            [-5.0, -27.6, -18.8, 48.3, 2.1, 53.1],
+            [-4.8, -12.0, -18.9, 48.4, 1.9, 45.7],
+            [0.0, -15.0, -15.0, 45.0, 0.0, 0.0],
+        ]
+        target = waypoints[phase_idx % len(waypoints)]
+        commands = np.linspace(state, target, n_steps + 1)[1:].round(3).tolist()
+        return commands, (phase_idx + 1) % len(waypoints)
     if chess:
         waypoints = [
             # [shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper]
@@ -507,7 +527,9 @@ class SimWebController:
             elif backend == "demo_stack":
                 time.sleep(0.03)
                 commands, self._demo_phase = make_demo_stack_chunk(
-                    state, self._demo_phase, chess=self.is_chess
+                    state, self._demo_phase, chess=self.is_chess,
+                    v2=(getattr(self.robot, "camera_cfg", None) or {}).get("active_profile")
+                    == "nexarm_chess_v2_so101",
                 )
                 server_s = 0.03
             else:
@@ -1668,11 +1690,10 @@ function setPrompt(text) {
 
 async function sendControl(mode) {
   const task = document.getElementById("taskInput").value;
-  const backend = document.getElementById("backendSelect").value;
   await fetch("/api/control", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({task, mode, backend})
+    body: JSON.stringify({task, mode})
   });
   pollState();
 }
@@ -1800,6 +1821,9 @@ function drawSparkline(idx, state, plan, currentStep) {
 }
 
 function updateUI(snap) {
+  if (latestSnapshot?.backend !== snap.backend) {
+    document.getElementById("backendSelect").value = snap.backend;
+  }
   latestSnapshot = snap;
 
   document.getElementById("fpsText").textContent = `${snap.sim_fps.toFixed(1)} Hz`;
@@ -1936,7 +1960,10 @@ def create_app(controller: SimWebController) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     def index():
-        return HTML_PAGE
+        # Match --backend even before the first state poll or after a page reload.
+        backend = controller.get_snapshot()["backend"]
+        option = f'<option value="{backend}"'
+        return HTML_PAGE.replace(option + ">", option + " selected>", 1)
 
     @app.get("/api/state")
     def get_state():
@@ -2014,6 +2041,9 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--no-browser", action="store_true", help="Do not open browser automatically")
+    parser.add_argument("--profile", choices=("v1", "v2"), default="v1",
+                        help="Select the chess recording setup (default: v1)")
+    parser.add_argument("--camera-config", type=Path, help="Camera and physics configuration")
     args = parser.parse_args()
 
     if not args.sim.is_file():
@@ -2025,7 +2055,12 @@ def main():
     from sim import MujocoRobot
     import uvicorn
 
-    robot = MujocoRobot(args.sim, config_path=args.config)
+    camera_config = args.camera_config
+    if args.profile == "v2":
+        from sim_camera import load_config
+
+        camera_config = load_config(args.camera_config, dataset="nexarm_chess_v2_so101")
+    robot = MujocoRobot(args.sim, config_path=args.config, camera_config=camera_config)
     controller = SimWebController(robot, server_url=args.url, task=args.task)
     controller.backend = args.backend
     controller.start()

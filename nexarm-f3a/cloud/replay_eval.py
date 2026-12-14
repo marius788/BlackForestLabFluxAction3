@@ -8,9 +8,14 @@ At several moments of an episode it sends the eight recorded ticks up to that mo
 running server (cloud/server.py behind the tunnel), exactly as cloud/client.py would, and
 compares the 32 planned commands with the 32 commands the human gave next.
 
-Use held-out episodes: LeRobot's LoRA recipe trains on the first 80 % and keeps the last 20 %.
+Use held-out episodes: LeRobot's LoRA recipe keeps the last 20 % of the episodes of every task
+(rounded up), e.g. 40-45, 70-75 and 83-89 of Mario12355/nexarm_chess_v2_so101.
 "hold" is the error of not moving at all (repeating the last command); a useful model is
 clearly below it. A low error here does not prove that the arm solves the task.
+
+Every episode is asked with its own task text. A dataset converted to SO-101 conventions
+(meta/so101_mapping.json) is converted back to the robot frame first, because the client always
+talks to the server in the robot frame; the server converts for the model (see cloud/server.py).
 """
 
 import argparse
@@ -26,7 +31,14 @@ if _CLOUD_DIR not in sys.path:
     sys.path.insert(0, _CLOUD_DIR)
 
 from client import HISTORY, encode_image, http_predict  # noqa: E402
+from joint_map import JointMap, dataset_mapping  # noqa: E402
 from lerobot_robot_nexarm.bus import JOINT_NAMES  # noqa: E402
+
+
+def episode_task(episode: pd.Series) -> str:
+    """The task text of one episode (LeRobot v3 stores a list of tasks per episode)."""
+    tasks = episode["tasks"]
+    return str(tasks if isinstance(tasks, str) else list(tasks)[0])
 
 
 def video_frames(root: Path, episode: pd.Series, camera: str, indices: set[int]) -> dict[int, np.ndarray]:
@@ -62,14 +74,22 @@ def main():
     data = pd.concat(pd.read_parquet(f) for f in sorted((root / "data").rglob("*.parquet")))
     episodes = pd.concat(pd.read_parquet(f) for f in sorted((root / "meta/episodes").rglob("*.parquet")))
     episodes = episodes.set_index("episode_index")
-    task = pd.read_parquet(root / "meta/tasks.parquet").index[0]
+    mapping = dataset_mapping(root)
+    joint_map = JointMap.load(mapping) if mapping is not None else None
+    if joint_map is not None:
+        print(f"Dataset is in the SO-101 frame; converting to the robot frame with {mapping}")
     predict = http_predict(args.url, args.timeout)
 
-    model_errors, hold_errors = [], []
+    model_errors, hold_errors, tasks = [], [], set()
     for number in args.episodes:
         rows = data[data["episode_index"] == number]
+        task = episode_task(episodes.loc[number])
+        tasks.add(task)
         states = np.stack(rows["observation.state"].to_numpy()).astype(float)
         actions = np.stack(rows["action"].to_numpy()).astype(float)
+        if joint_map is not None:
+            states = np.array([joint_map.to_robot(state) for state in states])
+            actions = np.array([joint_map.to_robot(action) for action in actions])
         moments = [int(m) for m in np.linspace(HISTORY, len(rows) - 33, args.moments)]
         wanted = {i for m in moments for i in range(m - HISTORY + 1, m + 1)}
         images = {
@@ -94,10 +114,12 @@ def main():
             print(
                 f"episode {number:2d} tick {moment:4d}: model {model_error[:5].mean():5.1f} deg, "
                 f"hold {hold_error[:5].mean():5.1f} deg, gripper {model_error[5]:5.1f} / {hold_error[5]:5.1f}"
+                f"  ({task})"
             )
 
     model, hold = np.mean(model_errors, axis=0), np.mean(hold_errors, axis=0)
-    print(f"\nTask: {task}\nMean absolute error over {len(model_errors)} plans of 32 commands:")
+    print(f"\nTasks: {', '.join(sorted(tasks))}")
+    print(f"Mean absolute error over {len(model_errors)} plans of 32 commands:")
     for name, m, h in zip(JOINT_NAMES, model, hold, strict=True):
         print(f"  {name:14s} model {m:6.2f}   hold {h:6.2f}")
     print(f"  arm joints     model {model[:5].mean():6.2f}   hold {hold[:5].mean():6.2f}   (degrees)")

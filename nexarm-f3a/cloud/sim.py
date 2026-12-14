@@ -316,7 +316,24 @@ class MujocoRobot:
         self.model = build_model(scene, self.camera_cfg)
         self.data = mujoco.MjData(self.model)
         self.video, self.fps = video, fps
-        self.steps = max(1, round(1 / fps / self.model.opt.timestep))  # physics steps per control tick
+        # Preserve the 30 Hz observation clock when refining the contact solver.
+        # Keep the same settling duration across resolutions.
+        base_step = self.model.opt.timestep
+        base_steps = max(1, round(1 / fps / base_step))
+        self.steps = base_steps
+        physics = (self.camera_cfg or {}).get("physics", {})
+        if "servo_kv_scale" in physics:
+            scale = np.asarray(physics["servo_kv_scale"], dtype=float)
+            if scale.shape != (self.model.nu,) or not np.isfinite(scale).all() or np.any(scale <= 0):
+                raise ValueError("servo_kv_scale needs one finite positive value per actuator")
+            # Position actuator bias = -kp * position - kv * velocity.
+            self.model.actuator_biasprm[:, 2] *= scale
+        max_ms = physics.get("max_step_ms")
+        if max_ms is not None:
+            if not math.isfinite(max_ms) or max_ms <= 0:
+                raise ValueError("max_step_ms must be finite and positive")
+            self.steps = max(self.steps, math.ceil(1000 / (fps * max_ms)))
+        self.settle_steps = round(500 * self.steps / base_steps)
         self.model.opt.timestep = (1.0 / fps) / self.steps
         self.qpos = [self.model.joint(name).qposadr[0] for name in JOINTS]
         self.limits = self.model.actuator_ctrlrange.copy()  # actuators are in joint order
@@ -368,7 +385,7 @@ class MujocoRobot:
         self.data.qpos[self.qpos] = start
         self.data.qpos[self.model.joint("left_jaw_slide_joint").qposadr[0]] = start[5]
         self.data.ctrl[:] = start
-        mujoco.mj_step(self.model, self.data, 500)  # let arm and boxes settle
+        mujoco.mj_step(self.model, self.data, self.settle_steps)
 
     def set_initial_pose(self, state: list[float]) -> None:
         """Initialize arm joints and actuator setpoints to Frame 0 state without disturbing pieces."""
@@ -404,6 +421,10 @@ class MujocoRobot:
 
     def initialize_pieces_from_frame(self, scene_rgb: np.ndarray) -> dict[str, str]:
         """Detect initial moved pawns from real Frame 0 and update piece freejoints before rendering."""
+        # Single-move V2 recordings reset the board. The V1 ivory detector
+        # misreads warm, unoccupied squares as advanced pawns in this setup.
+        if (self.camera_cfg or {}).get("board", {}).get("initial_layout") == "standard":
+            return {}
         layout = detect_initial_piece_layout(scene_rgb)
         if layout:
             self.apply_piece_layout(layout)
@@ -412,11 +433,15 @@ class MujocoRobot:
     def connect(self):
         self.renderer = mujoco.Renderer(self.model, HEIGHT, WIDTH)
         self.cameras, self.source_renderer = {}, None
+        self.camera_lighting = {}
         if self.camera_cfg is not None:
             from sim_camera import CameraModel
+            from sim_lighting import CameraLighting
 
             for i, cam in enumerate(("scene", "wrist")):
                 self.cameras[cam] = CameraModel(self.camera_cfg[cam], seed=i)
+                if lighting := self.camera_cfg[cam].get("view_lighting"):
+                    self.camera_lighting[cam] = CameraLighting(self.model, lighting)
             first = next(iter(self.cameras.values()))
             self.source_renderer = mujoco.Renderer(self.model, first.src_h, first.src_w)
         self.reset()
@@ -443,6 +468,8 @@ class MujocoRobot:
         cam_id = self.model.camera(camera).id
         self.model.cam_fovy[cam_id] = cam.src_fovy
         self.source_renderer.update_scene(self.data, camera=camera)
+        if camera in self.camera_lighting:
+            self.camera_lighting[camera].apply(self.source_renderer.scene)
         return self.source_renderer.render().copy()
 
     def render(self, camera: str) -> np.ndarray:
@@ -481,13 +508,15 @@ class MujocoRobot:
             self.frames.append(np.hstack([scene, wrist]))
         return {**dict(zip(KEYS, state, strict=True)), "scene": scene, "wrist": wrist}
 
-    def send_action(self, action: dict) -> dict:
+    def send_action(self, action: dict, *, on_substep=None) -> dict:
         targets = self.to_sim([float(action[key]) for key in KEYS])
         start_ctrl = self.data.ctrl.copy()
         for step in range(1, self.steps + 1):
             alpha = step / self.steps
             self.data.ctrl[:] = start_ctrl + (targets - start_ctrl) * alpha
             mujoco.mj_step(self.model, self.data)
+            if on_substep is not None:
+                on_substep()
         return dict(zip(KEYS, self.from_sim(targets), strict=True))  # really commanded, after clipping
 
 

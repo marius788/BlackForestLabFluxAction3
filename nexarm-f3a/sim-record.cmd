@@ -48,10 +48,6 @@ where uv >nul 2>&1 || (
 )
 
 echo Starte MuJoCo-Datensatz-Export ...
-echo   Quelle: "%SIM_SOURCE%"
-echo   Szene:  "%SIM_SCENE%"
-echo   Ziel:   "%SIM_OUT_DIR%\V1SchachBauer_sim_YYYYMMDD_HHMMSS"
-echo.
 uv run --project plugin --with mujoco python cloud\sim_record.py --source "%SIM_SOURCE%" --scene "%SIM_SCENE%" --camera-config "%SIM_CAMERA_CFG%" --out-dir "%SIM_OUT_DIR%" --seed 42 %*
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (

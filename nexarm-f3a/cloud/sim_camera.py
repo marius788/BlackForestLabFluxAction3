@@ -119,16 +119,45 @@ DEFAULTS: dict = {
 FILES = "abcdefgh"
 
 
-def load_config(path: Path | None = None) -> dict:
+def load_config(path: Path | None = None, *, dataset: str | None = None, _allow_base: bool = True) -> dict:
     path = Path(path) if path is not None else DEFAULT_CONFIG
     cfg = json.loads(json.dumps(DEFAULTS))
     if path.is_file():
         user = json.loads(path.read_text(encoding="utf-8"))
+        if "base_config" in user:
+            base = path.parent / user.pop("base_config")
+            if not _allow_base or not base.is_file():
+                raise ValueError(f"Expected a standalone base config at {base}")
+            # Explicit overrides take precedence over the recording profile.
+            cfg = load_config(base, dataset=dataset, _allow_base=False)
+            dataset = None
         for key, value in user.items():
             if isinstance(value, dict) and isinstance(cfg.get(key), dict):
                 cfg[key].update(value)
             else:
                 cfg[key] = value
+    if dataset:
+        center = cfg.get("dataset_board_centers", {}).get(dataset)
+        if center is not None:
+            cfg["board"]["center_xy"] = list(center)
+        profile = cfg.get("dataset_profiles", {}).get(dataset)
+        if profile is not None:
+            for section, settings in profile.items():
+                cfg.setdefault(section, {}).update(settings)
+            cfg["active_profile"] = dataset
+    for camera in ("scene", "wrist"):
+        curve = cfg[camera].pop("tone_curve", None)
+        if curve is not None:
+            # One row per control point: input code, red, green, blue.
+            points = np.asarray(curve, dtype=float)
+            if (points.ndim != 2 or points.shape[1] != 4 or len(points) < 2
+                    or not np.isfinite(points).all() or points.min() < 0 or points.max() > 255
+                    or points[0, 0] != 0 or points[-1, 0] != 255
+                    or np.any(np.diff(points[:, 0]) <= 0) or np.any(np.diff(points[:, 1:], axis=0) < 0)):
+                raise ValueError(f"{camera}: expected monotonic RGB tone curve spanning 0..255")
+            cfg[camera]["lut"] = [
+                np.interp(np.arange(256), points[:, 0], values).tolist() for values in points[:, 1:].T
+            ]
     return cfg
 
 

@@ -20,6 +20,36 @@ import sim_camera  # noqa: E402
 import sim_scene  # noqa: E402
 
 
+def test_v2_overview_lighting_is_local_to_one_render():
+    from sim_lighting import CameraLighting
+
+    cfg = sim_camera.load_config(dataset="nexarm_chess_v2_so101")
+    model = sim.build_model(SCENE_XML, appearance=cfg)
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    lighting = CameraLighting(model, cfg["scene"]["view_lighting"])
+    scene = mujoco.MjvScene(model, maxgeom=2000)
+    cam = mujoco.MjvCamera()
+    cam.type = mujoco.mjtCamera.mjCAMERA_FIXED
+    arm = model.geom("link_2_visual").id
+
+    def update(name):
+        cam.fixedcamid = model.camera(name).id
+        mujoco.mjv_updateScene(model, data, mujoco.MjvOption(), None, cam,
+                               mujoco.mjtCatBit.mjCAT_ALL, scene)
+        return next(g for g in scene.geoms[:scene.ngeom]
+                    if g.objtype == mujoco.mjtObj.mjOBJ_GEOM and g.objid == arm)
+
+    wrist_rgb = update("wrist").rgba.copy()
+    wrist_dir = scene.lights[scene.nlight - 1].dir.copy()
+    overview = update("scene")
+    lighting.apply(scene)
+    assert overview.rgba[0] > wrist_rgb[0]
+    assert not np.allclose(scene.lights[scene.nlight - 1].dir, wrist_dir)
+    np.testing.assert_array_equal(update("wrist").rgba, wrist_rgb)
+    np.testing.assert_array_equal(scene.lights[scene.nlight - 1].dir, wrist_dir)
+
+
 def test_staunton_meshes_and_group3_colliders():
     cfg = sim_camera.load_config()
     model = sim.build_model(SCENE_XML, appearance=cfg)

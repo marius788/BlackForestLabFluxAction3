@@ -397,6 +397,12 @@ def test_galaxy_train_script_batch_sizes_and_custom_remote_dir():
     assert "cd /root/data/nexarm/lerobot" in s2
     assert "--batch_size=1" not in s2
     assert "--steps=" not in s2
+    assert "--max_eval_samples" not in s2  # the recipe's default unless asked for
+
+    s3 = galaxy.train_script("my_ds", "run3", steps=None, resume=False, batch_size=2, max_eval_samples=600)
+    assert "--max_eval_samples=600" in s3
+    s4 = galaxy.train_script("my_ds", "run3", steps=None, resume=True, batch_size=2, max_eval_samples=600)
+    assert "--max_eval_samples" not in s4  # a resumed run keeps its own configuration
 
 
 def test_galaxy_training_table_and_validate_remote_dir():
@@ -429,6 +435,24 @@ def test_server_models_and_pad_frames():
     sweep_cmds = server.SweepModel().predict(req)
     assert len(mock_cmds) == 32 and all(len(c) == 6 for c in mock_cmds)
     assert len(sweep_cmds) == 32 and all(len(c) == 6 for c in sweep_cmds)
+
+
+@pytest.mark.parametrize("backend", ["demo_stack", "demo_sweep", "server"])
+def test_sim_web_preserves_startup_backend(backend):
+    pytest.importorskip("fastapi")
+    sim_web = load_module("sim_web")
+    ctrl = sim_web.SimWebController(DummyRobot())
+    ctrl.backend = backend
+    app = sim_web.create_app(ctrl)
+    index = next(route.endpoint for route in app.routes if route.path == "/")
+    page = index()
+    assert f'<option value="{backend}" selected>' in page
+    control_script = page.split("async function sendControl(mode) {")[1].split("async function changeBackend")[0]
+    assert "backend" not in control_script
+    if backend != "server":
+        ctrl.enqueue("control", sim_web.ControlRequest(mode="run"))
+        ctrl.step_once_in_thread()
+        assert ctrl.get_snapshot()["last_plan"]["backend"] == backend
 
 
 def test_sim_web_controller_and_endpoints():
@@ -527,3 +551,321 @@ def test_chess_scene_loads_and_tracks_piece_squares():
 
 
 
+
+
+# --- joint frame: datasets converted to SO-101 conventions (meta/so101_mapping.json) -------------------
+
+MAPPING = NEXARM_F3A / "config" / "so101_mapping.json"  # Mario12355/nexarm_chess_v2_so101, unchanged
+NEW_HOME = [-2.4, 52.0, -35.9, 13.4, 0.5, 41.4]  # robot frame: median first state of nexarm_chess_v2_so101
+NEW_HOME_SO101 = [-1.3, -56.7, 42.9, 13.4, -2.5, 58.6]
+joint_map = load_module("joint_map")
+
+
+def copy_mapping(target: Path) -> None:
+    target.write_bytes(MAPPING.read_bytes())
+
+
+def test_joint_map_round_trip_flips_signs_and_clamps():
+    m = joint_map.JointMap.load(MAPPING)
+    assert m.to_model(NEW_HOME) == pytest.approx(NEW_HOME_SO101)
+    assert m.to_robot(NEW_HOME_SO101) == pytest.approx(NEW_HOME)
+    # NexArm gripper 100 (closed) is SO-101 gripper 0 (closed)
+    assert m.to_model([0, 0, 0, 0, 0, 100])[5] == pytest.approx(0.0)
+    # commands outside the calibrated robot range are clamped on the way back
+    clamped = m.to_robot([0.0, -200.0, 0.0, 0.0, 0.0, 150.0])
+    assert clamped[1] == pytest.approx(m.high[1])
+    assert clamped[5] == 0.0
+    # a sign flip swaps the ends of a range
+    assert m.robot_interval(1, -88.83, 27.92) == pytest.approx((-32.62, 84.13))
+    assert "shoulder_lift, elbow_flex, gripper" in m.describe()
+
+
+def test_joint_map_rejects_incomplete_files(tmp_path):
+    data = json.loads(MAPPING.read_text(encoding="utf-8"))
+    del data["joints"]["wrist_roll"]
+    bad = tmp_path / "so101_mapping.json"
+    bad.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="wrist_roll"):
+        joint_map.JointMap.load(bad)
+
+
+def test_find_for_adapter_uses_its_own_file_then_its_training_dataset(tmp_path):
+    adapter = tmp_path / "adapter"
+    adapter.mkdir()
+    dataset = tmp_path / "data" / "ds"
+    (dataset / "meta").mkdir(parents=True)
+    (adapter / "train_config.json").write_text(json.dumps({"dataset": {"root": str(dataset)}}))
+    with pytest.raises(LookupError, match="cannot tell"):  # no meta/info.json: e.g. an interrupted upload
+        joint_map.find_for_adapter(adapter)
+    (dataset / "meta" / "info.json").write_text("{}")
+    path, reason = joint_map.find_for_adapter(adapter)  # training data without a mapping
+    assert path is None and "robot frame" in reason
+    copy_mapping(dataset / "meta" / "so101_mapping.json")
+    assert joint_map.find_for_adapter(adapter)[0] == dataset / "meta" / "so101_mapping.json"
+    copy_mapping(adapter / "so101_mapping.json")  # galaxy.py fetch puts it there
+    assert joint_map.find_for_adapter(adapter)[0] == adapter / "so101_mapping.json"
+
+    elsewhere = tmp_path / "elsewhere"  # neither its own copy nor its training data on this machine
+    elsewhere.mkdir()
+    (elsewhere / "train_config.json").write_text(
+        json.dumps({"dataset": {"root": "/root/flux3/data/ds"}}), encoding="utf-8"
+    )
+    with pytest.raises(LookupError, match="cannot tell the joint frame"):
+        joint_map.find_for_adapter(elsewhere)
+
+
+def test_make_joint_limits_converts_ranges_and_start_poses_to_the_robot_frame():
+    make = load_module("make_joint_limits")
+    m = joint_map.JointMap.load(MAPPING)
+    ranges = {"shoulder_lift": [-88.83, 27.92], "gripper": [8.91, 99.82]}
+    converted, starts = make.to_robot_frame(ranges, [NEW_HOME_SO101], m)
+    assert converted["shoulder_lift"] == pytest.approx([-32.62, 84.13])
+    assert converted["gripper"] == pytest.approx([0.18, 91.09])
+    assert starts[0] == pytest.approx(NEW_HOME)
+    stats = {"action": {"q01": [1.0], "q99": [2.0], "min": [0.0], "max": [3.0]}}
+    assert make.joint_ranges(stats, ["shoulder_pan.pos"], "q01", "q99") == {"shoulder_pan": [1.0, 2.0]}
+
+
+def make_dataset(root: Path, rows: list[dict], mapping: bool = True) -> None:
+    """A tiny LeRobot v3 dataset (state equals action): meta/info, stats, mapping, one data file."""
+    pd = pytest.importorskip("pandas")
+    names = [f"{name}.pos" for name in joint_map.JOINTS]
+    (root / "meta").mkdir(parents=True)
+    (root / "data" / "chunk-000").mkdir(parents=True)
+    features = {"action": {"names": names}, "observation.state": {"names": names}}
+    (root / "meta" / "info.json").write_text(json.dumps({"total_episodes": 1, "features": features}))
+    frame = pd.DataFrame([{**row, "action": row["observation.state"]} for row in rows])
+    values = np.stack(frame["observation.state"].to_numpy())
+    low, high = values.min(0).tolist(), values.max(0).tolist()
+    stats = {feature: {"min": low, "max": high, "q01": low, "q99": high} for feature in features}
+    (root / "meta" / "stats.json").write_text(json.dumps(stats))
+    if mapping:
+        copy_mapping(root / "meta" / "so101_mapping.json")
+    frame.to_parquet(root / "data" / "chunk-000" / "file-000.parquet")
+
+
+LOW_SO101, HIGH_SO101 = [-20.0, -88.0, 12.0, -3.0, -29.0, 9.0], [14.0, 28.0, 66.0, 81.0, 14.0, 99.0]
+
+
+def one_task_rows() -> list[dict]:
+    """Frame 0 at NEW_HOME_SO101, then 50 frames at each end of the range: q01/q99 are those ends."""
+    rows = [{"episode_index": 0, "frame_index": 0, "task_index": 0, "observation.state": NEW_HOME_SO101}]
+    for index in range(1, 101):
+        state = LOW_SO101 if index <= 50 else HIGH_SO101
+        rows.append({"episode_index": 0, "frame_index": index, "task_index": 0, "observation.state": state})
+    return rows
+
+
+def test_make_joint_limits_main_on_an_so101_dataset(tmp_path, monkeypatch):
+    make = load_module("make_joint_limits")
+    make_dataset(tmp_path, one_task_rows())
+    out = tmp_path / "joint_limits.json"
+    argv = ["make_joint_limits.py", str(tmp_path), "--out", str(out), "--quantiles"]
+    monkeypatch.setattr(sys, "argv", argv)
+    make.main()
+
+    written = json.loads(out.read_text(encoding="utf-8"))
+    assert written["frame"] == "robot" and "so101_mapping.json" in written["converted_from"]
+    assert written["note"].startswith("q01/q99 of all frames")
+    assert written["joints"]["shoulder_lift"] == pytest.approx([-32.7, 83.3])
+    assert written["joints"]["elbow_flex"] == pytest.approx([-59.0, -5.0])
+    assert [written["start_pose"][name] for name in client.JOINT_NAMES] == pytest.approx(NEW_HOME)
+    # client.py --home refuses a home pose outside the range; this one lies inside
+    home = [written["start_pose"][name] for name in client.JOINT_NAMES]
+    assert client.out_of_range([home], client.load_joint_limits(out), 0.0) is None
+
+
+def test_make_joint_limits_finds_the_mapping_from_a_relative_stats_path(tmp_path, monkeypatch):
+    make = load_module("make_joint_limits")
+    make_dataset(tmp_path / "ds", one_task_rows())
+    out = tmp_path / "joint_limits.json"
+    monkeypatch.chdir(tmp_path / "ds" / "meta")
+    monkeypatch.setattr(sys, "argv", ["make_joint_limits.py", "stats.json", "--out", str(out), "--quantiles"])
+    make.main()
+    written = json.loads(out.read_text(encoding="utf-8"))
+    assert "converted_from" in written  # not the SO-101 values labelled as robot frame
+    assert written["joints"]["shoulder_lift"] == pytest.approx([-32.7, 83.3])
+
+
+def test_make_joint_limits_moves_the_start_pose_into_every_tasks_range():
+    pd = pytest.importorskip("pandas")
+    make = load_module("make_joint_limits")
+    rows = []
+    for task, (lo, hi) in enumerate([(-90.0, -40.0), (-60.0, -20.0)]):  # lift ranges overlap in -60..-40
+        for lift in np.linspace(lo, hi, 101):
+            rows.append({"task_index": task, "observation.state": [0.0, float(lift), 0.0, 0.0, 0.0, 50.0]})
+    frames = pd.DataFrame(rows)
+    pose, moved = make.common_start_pose([0.0, -70.0, 0.0, 0.0, 0.0, 50.0], frames)
+    assert moved == [1] and pose[1] == pytest.approx(np.quantile(np.linspace(-60, -20, 101), 0.01))
+    assert make.common_start_pose([0.0, -50.0, 0.0, 0.0, 0.0, 50.0], frames)[1] == []  # already inside
+
+
+def test_galaxy_preflight_compares_checkpoint_and_dataset_quantiles(tmp_path):
+    import subprocess
+
+    torch = pytest.importorskip("torch")
+    safetensors_torch = pytest.importorskip("safetensors.torch")
+    model, dataset = tmp_path / "model", tmp_path / "ds"
+    model.mkdir()
+    (dataset / "meta").mkdir(parents=True)
+    names = [f"{name}.pos" for name in joint_map.JOINTS]
+    info = {"features": {"observation.state": {"names": names}}}
+    (dataset / "meta" / "info.json").write_text(json.dumps(info))
+    mapping = json.loads(MAPPING.read_text(encoding="utf-8"))
+    current = [mapping["joints"][name]["ckpt_q01_q99"] for name in joint_map.JOINTS]
+    files = {
+        "pre": "policy_preprocessor_step_3_flux3_observation_history_normalizer.safetensors",
+        "target": "policy_preprocessor_step_4_flux3_action_target_normalizer.safetensors",
+        "post": "policy_postprocessor_step_0_flux3_action_history_unnormalizer.safetensors",
+    }
+    pre_steps = [
+        {"registry_name": "flux3_observation_history_normalizer", "state_file": files["pre"]},
+        {"registry_name": "flux3_action_target_normalizer", "state_file": files["target"]},
+    ]
+    post_steps = [{"registry_name": "flux3_action_history_unnormalizer", "state_file": files["post"]}]
+    (model / "policy_preprocessor.json").write_text(json.dumps({"steps": pre_steps}))
+    (model / "policy_postprocessor.json").write_text(json.dumps({"steps": post_steps}))
+
+    def checkpoint(low, high, target_action_q99=1.0):
+        action = {"action.q01": torch.zeros(6), "action.q99": torch.ones(6)}
+        state = {"state.q01": torch.tensor(low), "state.q99": torch.tensor(high)}
+        safetensors_torch.save_file({**state, **action}, str(model / files["pre"]))
+        safetensors_torch.save_file(action, str(model / files["post"]))
+        mixed = {"action.q01": torch.zeros(6), "action.q99": torch.full((6,), target_action_q99)}
+        safetensors_torch.save_file(mixed, str(model / files["target"]))
+
+    def preflight():
+        script = galaxy.preflight_script(dataset)  # the dataset's mapping is built into the check
+        return subprocess.run([sys.executable, "-", str(model)], input=script, text=True, capture_output=True)
+
+    checkpoint([low for low, _ in current], [high for _, high in current])
+    assert preflight().returncode == 0  # no mapping: robot frame, nothing to compare
+    copy_mapping(dataset / "meta" / "so101_mapping.json")
+    result = preflight()
+    assert result.returncode == 0, result.stderr
+    assert "OK: checkpoint statistics match" in result.stdout
+    # files of two revisions mixed by a partial download: LeRobot would fail only inside tmux
+    checkpoint([low for low, _ in current], [high for _, high in current], target_action_q99=2.0)
+    result = preflight()
+    assert result.returncode == 1 and "disagree" in result.stderr
+    # revision c9e13b2a: statistics of the old LeRobot calibration; the training must not start
+    checkpoint([-92.02, 84.81, 61.44, -23.99, -124.54, 0.46], [54.14, 184.22, 178.86, 80.6, 60.21, 53.58])
+    result = preflight()
+    assert result.returncode == 1
+    assert "do not match" in result.stderr and "e2584b26" in result.stderr
+
+
+def test_replay_eval_asks_every_episode_with_its_own_task():
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("av")
+    replay = load_module("replay_eval")
+    episode = pd.Series({"tasks": np.array(["move the white pawn from e2 to e4"], dtype=object)})
+    assert replay.episode_task(episode) == "move the white pawn from e2 to e4"
+    assert replay.episode_task(pd.Series({"tasks": ["a", "b"]})) == "a"
+
+
+def test_client_describes_the_servers_joint_frame():
+    assert "robot frame" in client.describe_server({"status": "ready", "model": "mock", "joint_map": None})
+    frame = "so101_mapping.json (sign flipped: shoulder_lift, elbow_flex, gripper)"
+    assert frame in client.describe_server({"status": "ready", "model": "mock", "joint_map": frame})
+    assert "unknown" in client.describe_server({"status": "ready", "model": "mock"})  # old server.py
+    assert "no answer" in client.describe_server(None)
+
+
+def test_client_refuses_so101_limits_with_a_server_that_does_not_convert(tmp_path):
+    limits = tmp_path / "joint_limits.json"
+    limits.write_text(json.dumps({"joints": {}, "converted_from": "SO-101 frame of the dataset via x"}))
+    assert client.frame_mismatch(limits, {"status": "ready", "joint_map": None})
+    assert client.frame_mismatch(limits, {"status": "ready"})  # old server.py: never converts
+    frame = "so101_mapping.json (sign flipped: shoulder_lift, elbow_flex, gripper)"
+    assert client.frame_mismatch(limits, {"status": "ready", "joint_map": frame}) is None
+    assert client.frame_mismatch(limits, None) is None  # no answer: the first plan fails anyway
+    plain = tmp_path / "plain.json"
+    plain.write_text(json.dumps({"joints": {}}))
+    assert client.frame_mismatch(plain, {"status": "ready", "joint_map": None}) is None
+
+
+def test_galaxy_fetch_puts_the_training_mapping_next_to_the_adapter(tmp_path, capsys):
+    # Stand-in for ssh: runs the remote `cat PATH` / `test -f PATH` locally, with their exit codes.
+    fake_ssh = tmp_path / "fake_ssh.py"
+    fake_ssh.write_text(
+        "import os, shlex, sys\n"
+        "words = shlex.split(sys.argv[-1])\n"
+        "if words[0] == 'test':\n"
+        "    sys.exit(0 if os.path.isfile(words[-1]) else 1)\n"
+        "try:\n"
+        "    sys.stdout.buffer.write(open(words[-1], 'rb').read())\n"
+        "except FileNotFoundError:\n"
+        "    sys.stderr.write(f'cat: {words[-1]}: No such file or directory'); sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    deployment = object.__new__(galaxy.GalaxyDeployment)
+    deployment.ssh_command = lambda *extra: [sys.executable, str(fake_ssh)]
+    so101, robot = tmp_path / "data" / "so101", tmp_path / "data" / "robot"
+    for dataset in (so101, robot):
+        (dataset / "meta").mkdir(parents=True)
+        (dataset / "meta" / "info.json").write_text("{}")
+    copy_mapping(so101 / "meta" / "so101_mapping.json")
+    out = tmp_path / "lora"
+
+    def fetched(dataset: Path) -> None:  # what download() leaves in out, then fetch_joint_map
+        for name in ("pretrained_model", "pretrained_model_ema"):
+            (out / name).mkdir(parents=True, exist_ok=True)
+            config = {"dataset": {"root": dataset.as_posix()}}
+            (out / name / "train_config.json").write_text(json.dumps(config))
+        deployment.fetch_joint_map(out)
+
+    fetched(so101)
+    assert "copied next to the adapter" in capsys.readouterr().out
+    for name in ("pretrained_model", "pretrained_model_ema"):
+        assert (out / name / "so101_mapping.json").read_bytes() == MAPPING.read_bytes()
+    # a robot-frame run fetched into the same directory must not keep the SO-101 mapping
+    fetched(robot)
+    assert "robot frame" in capsys.readouterr().out
+    assert not list(out.glob("pretrained_model*/so101_mapping.json"))
+    # training data not on the instance: no guess, no file
+    fetched(tmp_path / "data" / "gone")
+    assert "not (completely) on the instance" in capsys.readouterr().out
+    assert not list(out.glob("pretrained_model*/so101_mapping.json"))
+
+
+class FakeGalaxy(galaxy.GalaxyDeployment):
+    """No SSH: the model is installed, no server and no training run on the instance."""
+
+    def __init__(self):
+        self.host, self.port, self.user, self.key, self.remote_dir = "host", 22, "root", None, "/root/flux3"
+        self.commands: list[str] = []
+
+    def connect(self):
+        pass
+
+    def ssh(self, command, stdin=None, check=True, quiet=False):
+        self.commands.append(command)
+        if command.startswith(("tmux has-session", "curl")):
+            return 1
+        return 0
+
+
+def test_galaxy_up_needs_an_explicit_frame_for_the_base_checkpoint(tmp_path):
+    with pytest.raises(SystemExit, match="explicit joint frame"):
+        FakeGalaxy().up(8000, False, None, None)
+    with pytest.raises(SystemExit, match="joint-map"):  # a file that is no mapping fails before the upload
+        FakeGalaxy().up(8000, False, None, None, joint_map=NEXARM_F3A / "config" / "joint_limits.json")
+
+
+def test_joint_map_rejects_other_formulas_broken_joints_and_nan(tmp_path):
+    data = json.loads(MAPPING.read_text(encoding="utf-8"))
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({**data, "formula": "q_so101 = s * q_nexarm"}))
+    with pytest.raises(ValueError, match="unsupported formula"):
+        joint_map.JointMap.load(other)
+    del data["joints"]["elbow_flex"]["o"]
+    broken = tmp_path / "broken.json"
+    broken.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="elbow_flex"):
+        joint_map.JointMap.load(broken)
+    with pytest.raises(ValueError):  # joint limits are no joint map (was a TypeError)
+        joint_map.JointMap.load(NEXARM_F3A / "config" / "joint_limits.json")
+    m = joint_map.JointMap.load(MAPPING)
+    with pytest.raises(ValueError, match="non-finite"):
+        m.to_robot([0.0, float("nan"), 0.0, 0.0, 0.0, 50.0])

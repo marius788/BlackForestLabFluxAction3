@@ -1,41 +1,43 @@
 {
-  "source": "H:\\Meine Ablage\\01_STUDIUM_HKA\\03_WS_26_27_Shenzhen\\Reinforcement_Learning\\FluxAction\\lerobot\\local\\V1SchachBauer_clean",
-  "episodes": 9,
-  "created": "2026-12-10 17:15:55",
-  "note": "min/max of action and observation.state; cloud/client.py adds --range-margin",
+  "source": "H:\\Meine Ablage\\01_STUDIUM_HKA\\03_WS_26_27_Shenzhen\\Reinforcement_Learning\\FluxAction\\lerobot\\local\\nexarm_chess_v2_so101",
+  "episodes": 90,
+  "created": "2026-12-12 19:55:13",
+  "note": "q01/q99 of all frames (action and observation.state); cloud/client.py adds --range-margin",
+  "frame": "robot",
+  "converted_from": "SO-101 frame of the dataset via H:\\Meine Ablage\\01_STUDIUM_HKA\\03_WS_26_27_Shenzhen\\Reinforcement_Learning\\FluxAction\\lerobot\\local\\nexarm_chess_v2_so101\\meta\\so101_mapping.json",
   "joints": {
     "shoulder_pan": [
-      -11.69,
-      1.58
+      -21.71,
+      13.01
     ],
     "shoulder_lift": [
-      -31.65,
-      35.96
+      -32.62,
+      84.13
     ],
     "elbow_flex": [
-      -56.26,
-      22.24
+      -58.9,
+      -3.78
     ],
     "wrist_flex": [
-      8.79,
-      86.15
+      -3.96,
+      80.88
     ],
     "wrist_roll": [
-      -9.49,
-      6.07
+      -26.35,
+      17.23
     ],
     "gripper": [
-      23.08,
-      99.76
+      0.0,
+      100.0
     ]
   },
   "start_pose": {
-    "shoulder_pan": -3.6,
-    "shoulder_lift": 20.66,
-    "elbow_flex": -12.4,
-    "wrist_flex": 64.7,
-    "wrist_roll": -4.92,
-    "gripper": 36.94
+    "shoulder_pan": -2.42,
+    "shoulder_lift": 44.22,
+    "elbow_flex": -35.91,
+    "wrist_flex": 13.41,
+    "wrist_roll": 0.53,
+    "gripper": 41.39
   },
-  "start_pose_note": "median first observation.state of 9 episodes; cloud/client.py --home drives there"
+  "start_pose_note": "median first observation.state of 90 episodes; moved into every task's q01..q99 state range: shoulder_lift; cloud/client.py --home drives there"
 }
