@@ -1,5 +1,8 @@
 # Simulation Data – Kamera-Kalibrierung & Real-vs-Sim-Vergleiche
 
+Für das aktuelle Schach-Dataset mit SO-101-Gelenkwerten siehe [V2 starten, prüfen und rendern](V2.md).
+Die folgenden Messwerte und Befehle beziehen sich auf V1.
+
 Übersicht aller Referenzbilder, Messwerte, Vorher/Nachher-Standbilder und Vergleichsvideos (alle Videos in **H.264 / `yuv420p`**, direkt abspielbar in Windows Media Player, Browser, VLC und VS Code / Antigravity).
 
 ## Ordnerstruktur

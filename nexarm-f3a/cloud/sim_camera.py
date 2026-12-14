@@ -119,7 +119,7 @@ DEFAULTS: dict = {
 FILES = "abcdefgh"
 
 
-def load_config(path: Path | None = None) -> dict:
+def load_config(path: Path | None = None, *, dataset: str | None = None) -> dict:
     path = Path(path) if path is not None else DEFAULT_CONFIG
     cfg = json.loads(json.dumps(DEFAULTS))
     if path.is_file():
@@ -129,6 +129,15 @@ def load_config(path: Path | None = None) -> dict:
                 cfg[key].update(value)
             else:
                 cfg[key] = value
+    if dataset:
+        center = cfg.get("dataset_board_centers", {}).get(dataset)
+        if center is not None:
+            cfg["board"]["center_xy"] = list(center)
+        profile = cfg.get("dataset_profiles", {}).get(dataset)
+        if profile is not None:
+            for section, settings in profile.items():
+                cfg.setdefault(section, {}).update(settings)
+            cfg["active_profile"] = dataset
     return cfg
 
 

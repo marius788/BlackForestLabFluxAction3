@@ -31,6 +31,189 @@ def _load_sim_record():
 sim_record = _load_sim_record()
 
 
+def test_v2_profile_is_scoped_to_recording_session(tmp_path):
+    import mujoco
+    from sim import MujocoRobot
+
+    cfg = sim_record.replay_camera_config(tmp_path / "nexarm_chess_v2_so101")
+    old = sim_record.replay_camera_config(tmp_path / "V1SchachBauer_clean")
+    assert old["lighting"]["shadowsize"] == 2048
+    assert cfg["lighting"]["shadowsize"] == 4096
+    assert old["board"]["center_xy"] == [0.041, -0.2415]
+    assert cfg["board"]["center_xy"] == [0.03025, -0.2395]
+    assert cfg["board"]["surface_z"] == 0.054
+    assert old["board"]["surface_z"] == 0.056
+    assert not old["board"].get("round_pawn_head")
+    for camera in ("scene", "wrist"):
+        assert cfg[camera]["pos"] != old[camera]["pos"]
+        assert cfg[camera]["lut"] == old[camera]["lut"]
+    robot = MujocoRobot(CHESS_SCENE, camera_config=cfg)
+    assert robot.model.vis.quality.shadowsize == 4096
+    foot = robot.model.geom("w_pawn_e2_foot")
+    stem = robot.model.geom("w_pawn_e2_body")
+    assert foot.size[0] > stem.size[0]
+    assert foot.pos[2] == pytest.approx(foot.size[1])
+    assert stem.type[0] == mujoco.mjtGeom.mjGEOM_CAPSULE
+    assert foot.pos[2] + foot.size[1] == pytest.approx(stem.pos[2] - stem.size[1] - stem.size[0])
+    assert stem.pos[2] + stem.size[1] == pytest.approx(0.0256)
+    assert stem.size[0] == pytest.approx(0.0052)
+    assert robot.model.body("w_pawn_e2").mass[0] == pytest.approx(0.012)
+
+
+def test_v2_board_is_fixed_relative_to_pan_axis_and_all_64_labels():
+    from sim import JOINTS, MujocoRobot, square_to_world_xyz
+    from sim_camera import load_config
+
+    cfg = load_config(dataset="nexarm_chess_v2_so101")
+    robot = MujocoRobot(CHESS_SCENE, camera_config=cfg)
+    robot.reset()
+    for pan in (0, 12, -12):
+        robot.set_initial_pose([pan, -15, -15, 45, 0, 0])
+        origin = robot.data.joint(JOINTS[0]).xanchor
+        slab = robot.data.geom("chessboard_slab")
+        assert np.allclose(slab.xpos[:2] - origin[:2], cfg["board"]["center_xy"], atol=1e-7)
+        for file in "abcdefgh":
+            for rank in "12345678":
+                square = file + rank
+                pos = square_to_world_xyz(square, cfg["board"])
+                tile = robot.data.geom("chess_square_" + square)
+                assert np.allclose(tile.xpos[:2], pos[:2], atol=1e-8)
+                assert slab.xpos[2] + robot.model.geom(slab.id).size[2] == pytest.approx(pos[2])
+
+
+def test_fisheye_board_edge_reconstruction():
+    from types import SimpleNamespace
+    from check_board_alignment import edge_pose
+    from sim_camera import load_config
+    from sim_metrics import project_world_to_fisheye
+
+    optics = load_config(dataset="nexarm_chess_v2_so101")["wrist"]
+    camera = SimpleNamespace(xpos=np.array([0.05, -0.23, 0.2]), xmat=np.eye(3))
+    mid = np.array([0.03, -0.18, 0.0547])
+    angle = np.deg2rad(2)
+    vector = 0.0355 * np.array([np.cos(angle), np.sin(angle), 0])
+    endpoints = np.array([mid + vector / 2, mid - vector / 2])
+    uv = project_world_to_fisheye(endpoints, camera.xpos, camera.xmat, optics)
+    recovered, yaw = edge_pose(uv, camera, optics, 0.0355)
+    assert np.allclose(recovered, mid, atol=1e-8)
+    assert yaw == pytest.approx(2)
+
+
+def test_v2_studio_demo_grasps_and_releases_without_moving_neighbors():
+    pytest.importorskip("fastapi")
+    from check_pawn_replays import screen_move
+    from sim import MujocoRobot
+    from sim_camera import load_config
+    from sim_web import make_demo_stack_chunk
+
+    robot = MujocoRobot(CHESS_SCENE, config_path=sim_record.DEFAULT_CONFIG,
+                        camera_config=load_config(dataset="nexarm_chess_v2_so101"))
+    robot.reset()
+
+    def commands():
+        phase = 0
+        for _ in range(20):
+            state = np.round(robot.from_sim(robot.data.qpos[robot.qpos]), 3).tolist()
+            chunk, phase = make_demo_stack_chunk(state, phase, v2=True)
+            yield from np.asarray(chunk)
+            if phase == 0:
+                return
+        pytest.fail("Studio demo did not finish")
+
+    result = screen_move(robot, "move the white pawn from e2 to e4", commands())
+    assert result["passed"], result
+
+
+@pytest.mark.parametrize("part", ["link_6_left_jaw_collision_0", "link_6_gripper_base_collision_0"])
+def test_pawn_screen_rejects_transient_contact_even_if_neighbor_recovers(monkeypatch, part):
+    from check_pawn_replays import screen_move
+    from sim import MujocoRobot, square_to_world_xyz
+
+    robot = MujocoRobot(CHESS_SCENE)
+    robot.reset()
+    model, data = robot.model, robot.data
+    target = data.body("w_pawn_f2")
+    neighbor = data.body("w_pawn_g2")
+    initial = neighbor.xpos.copy()
+    goal = square_to_world_xyz("f4", robot.camera_cfg["board"])
+
+    def transient_step(action, *, on_substep):
+        assert data.ncon >= 2
+        g = model.geom("w_pawn_g2_body").id
+        data.contact.geom[0] = [g, model.geom(part).id]
+        data.contact.geom[1] = [model.geom("chessboard_slab").id, g]
+        data.contact.dist[1] = -0.012
+        target.xpos[2] += 0.03
+        neighbor.xpos[2] -= 0.012
+        on_substep()
+        neighbor.xpos[:] = initial
+        target.xpos[:] = goal
+        data.contact.geom[:2] = [g, model.geom("chessboard_slab").id]
+        data.contact.dist[:2] = 0
+        on_substep()
+
+    monkeypatch.setattr(robot, "send_action", transient_step)
+    result = screen_move(robot, "move the white pawn from f2 to f4", np.zeros((1, 6)))
+    assert result["other_shift_mm"] == 0
+    assert result["max_other_shift_mm"] == 12
+    assert result["max_penetration_mm"] == 12
+    assert result["touched_others"] == "w_pawn_g2"
+    assert result["contact_parts"] == part
+    assert result["first_contact_frame"] == 0
+    assert {"grasp", "release", "unintended_contact"} <= set(result["failed_checks"].split())
+    assert not result["passed"]
+
+
+def test_pawn_variants_preserve_endpoints_and_approach_only():
+    from pawn_variants import vary_path
+
+    states = np.zeros((101, 6))
+    states[:, 3] = np.arange(101)
+    states[50:, 5] = 80
+    np.testing.assert_array_equal(vary_path(states, 1, 0), states)
+    for speed, length in [(1.1, 92), (0.9, 112)]:
+        path = vary_path(states, speed, 0)
+        assert len(path) == length
+        np.testing.assert_array_equal(path[[0, -1]], states[[0, -1]])
+        assert np.all(np.diff(path[:, 3]) > 0)
+    for angle in (-3, 3):
+        path = vary_path(states, 1, angle)
+        assert path[20, 0] == pytest.approx(angle)
+        np.testing.assert_allclose(path[40:], states[40:], atol=1e-10)
+        np.testing.assert_array_equal(path[:, 1:], states[:, 1:])
+    with pytest.raises(ValueError, match="approach"):
+        vary_path(np.zeros_like(states), 1, 3)
+
+
+def test_replay_preserves_dataset_frame(tmp_path):
+    from types import SimpleNamespace
+
+    source = tmp_path / "v2_so101"
+    meta = source / "meta"
+    meta.mkdir(parents=True)
+    info = {"features": {key: {"names": sim_record.KEYS} for key in ("observation.state", "action")}}
+    with pytest.raises(ValueError, match="missing meta"):
+        sim_record.replay_mapping(source, info)
+    path = NEXARM_F3A / "config" / "so101_mapping.json"
+    (meta / path.name).write_bytes(path.read_bytes())
+    mapping = sim_record.replay_mapping(source, info)
+    labels = np.array([[1.1, -24.7, 37, 45, 7, 15]], dtype=np.float32)
+    commands = sim_record.robot_values(labels, mapping)
+    np.testing.assert_allclose(commands[0], [0, 20, -30, 45, 10, 85], atol=1e-5)
+    robot = SimpleNamespace(data=SimpleNamespace(qpos=commands), qpos=0, from_sim=lambda x: x)
+    np.testing.assert_array_equal(sim_record.measured_state(robot, mapping), labels[0])
+    assert labels[0, 5] == 15
+    info["features"]["action"]["names"] = sim_record.KEYS[::-1]
+    with pytest.raises(ValueError, match="joint order"):
+        sim_record.replay_mapping(source, info)
+
+
+def test_native_replay_stays_in_nexarm_frame(tmp_path):
+    mapping = sim_record.replay_mapping(tmp_path / "native", {})
+    states = np.zeros((3, 6), dtype=np.float32)
+    assert sim_record.robot_values(states, mapping) is states
+
+
 def test_parse_episode_selection():
     avail = list(range(9))
     assert sim_record.parse_episode_selection(None, avail) == avail

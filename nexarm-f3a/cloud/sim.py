@@ -404,6 +404,10 @@ class MujocoRobot:
 
     def initialize_pieces_from_frame(self, scene_rgb: np.ndarray) -> dict[str, str]:
         """Detect initial moved pawns from real Frame 0 and update piece freejoints before rendering."""
+        # Single-move V2 recordings reset the board. The V1 ivory detector
+        # misreads warm, unoccupied squares as advanced pawns in this setup.
+        if (self.camera_cfg or {}).get("board", {}).get("initial_layout") == "standard":
+            return {}
         layout = detect_initial_piece_layout(scene_rgb)
         if layout:
             self.apply_piece_layout(layout)
@@ -481,13 +485,15 @@ class MujocoRobot:
             self.frames.append(np.hstack([scene, wrist]))
         return {**dict(zip(KEYS, state, strict=True)), "scene": scene, "wrist": wrist}
 
-    def send_action(self, action: dict) -> dict:
+    def send_action(self, action: dict, *, on_substep=None) -> dict:
         targets = self.to_sim([float(action[key]) for key in KEYS])
         start_ctrl = self.data.ctrl.copy()
         for step in range(1, self.steps + 1):
             alpha = step / self.steps
             self.data.ctrl[:] = start_ctrl + (targets - start_ctrl) * alpha
             mujoco.mj_step(self.model, self.data)
+            if on_substep is not None:
+                on_substep()
         return dict(zip(KEYS, self.from_sim(targets), strict=True))  # really commanded, after clipping
 
 

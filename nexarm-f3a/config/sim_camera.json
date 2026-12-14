@@ -1,5 +1,32 @@
 {
   "real_board_layout": true,
+  "dataset_board_centers": {
+    "nexarm_chess_v2_so101": [0.03025, -0.2395]
+  },
+  "dataset_profiles": {
+    "nexarm_chess_v2_so101": {
+      "scene": {
+        "pos": [-0.19478703, -0.24630189, 0.38203279],
+        "xyaxes": [0.39634861, -0.91422669, -0.08424575, 0.74811212, 0.26840986, 0.60686441],
+        "fisheye_hfov_deg": 97.2323,
+        "sharpen_bands": [[1.8, 0.65], [0.8, 0.45]],
+        "ccm": [[1.04, 0.0, 0.0], [0.0, 0.94, 0.0], [0.0, 0.0, 0.84]]
+      },
+      "wrist": {
+        "pos": [0.53605674, -0.19821584, 0.38715367],
+        "xyaxes": [-0.9998511, -0.01254854, 0.01184571, 0.0167728, -0.54530305, 0.83807115],
+        "fisheye_hfov_deg": 84.0851,
+        "distortion_k1": -0.158688,
+        "blur_sigma": 0.65,
+        "noise_chroma": 2.5,
+        "noise_luma_corr_weight": 1.45
+      },
+      "lighting": {"shadowsize": 4096, "shadowscale": 0.23},
+      "headlight": {"ambient": [0.46, 0.46, 0.46]},
+      "materials": {"gripper_jaw": [0.16, 0.16, 0.17, 1.0]},
+      "board": {"surface_z": 0.054, "pawn_base": true, "round_pawn_head": true, "initial_layout": "standard"}
+    }
+  },
   "board": {
     "center_xy": [0.041, -0.2415],
     "surface_z": 0.056,

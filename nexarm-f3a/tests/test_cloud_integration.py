@@ -437,6 +437,24 @@ def test_server_models_and_pad_frames():
     assert len(sweep_cmds) == 32 and all(len(c) == 6 for c in sweep_cmds)
 
 
+@pytest.mark.parametrize("backend", ["demo_stack", "demo_sweep", "server"])
+def test_sim_web_preserves_startup_backend(backend):
+    pytest.importorskip("fastapi")
+    sim_web = load_module("sim_web")
+    ctrl = sim_web.SimWebController(DummyRobot())
+    ctrl.backend = backend
+    app = sim_web.create_app(ctrl)
+    index = next(route.endpoint for route in app.routes if route.path == "/")
+    page = index()
+    assert f'<option value="{backend}" selected>' in page
+    control_script = page.split("async function sendControl(mode) {")[1].split("async function changeBackend")[0]
+    assert "backend" not in control_script
+    if backend != "server":
+        ctrl.enqueue("control", sim_web.ControlRequest(mode="run"))
+        ctrl.step_once_in_thread()
+        assert ctrl.get_snapshot()["last_plan"]["backend"] == backend
+
+
 def test_sim_web_controller_and_endpoints():
     pytest.importorskip("fastapi")
     sim_web = load_module("sim_web")
