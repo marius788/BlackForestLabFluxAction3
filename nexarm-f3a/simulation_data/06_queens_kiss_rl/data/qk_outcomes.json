@@ -1,0 +1,30 @@
+{
+ "Residual base controller alone (residual = 0, before training)": {
+  "success": 0,
+  "phase1": 34,
+  "box": 116,
+  "other": 0,
+  "n": 150
+ },
+ "Vision-BC": {
+  "success": 66,
+  "phase1": 43,
+  "box": 41,
+  "other": 0,
+  "n": 150
+ },
+ "Vision-BC -> Vision-SAC (300k steps)": {
+  "success": 61,
+  "phase1": 65,
+  "box": 24,
+  "other": 0,
+  "n": 150
+ },
+ "Vision-Residual-SAC (300k steps)": {
+  "success": 91,
+  "phase1": 38,
+  "box": 21,
+  "other": 0,
+  "n": 150
+ }
+}
