@@ -1,0 +1,2248 @@
+<!doctype html>
+<html lang="de" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Queens Kiss · RL Training Dashboard</title>
+<style>
+  :root {
+    --bg: #080b11;
+    --bg-grad-1: rgba(56, 189, 248, 0.08);
+    --bg-grad-2: rgba(52, 211, 153, 0.06);
+    --surface: #101622;
+    --surface-2: #161f30;
+    --surface-3: #1d283d;
+    --glass: rgba(16, 22, 34, 0.82);
+    --border: rgba(148, 163, 184, 0.13);
+    --border-strong: rgba(148, 163, 184, 0.24);
+    --text: #eef2f8;
+    --text-muted: #94a3b8;
+    --text-dim: #64748b;
+    --shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+
+    --bc: #38bdf8;
+    --sac: #fb923c;
+    --residual: #34d399;
+    --other: #a78bfa;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --danger: #fb7185;
+    --info: #38bdf8;
+
+    --radius: 14px;
+    --radius-sm: 9px;
+    --font-sans: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace;
+  }
+
+  [data-theme="light"] {
+    --bg: #f3f6fb;
+    --bg-grad-1: rgba(37, 99, 235, 0.07);
+    --bg-grad-2: rgba(16, 185, 129, 0.06);
+    --surface: #ffffff;
+    --surface-2: #f8fafc;
+    --surface-3: #eef2f7;
+    --glass: rgba(255, 255, 255, 0.86);
+    --border: rgba(15, 23, 42, 0.09);
+    --border-strong: rgba(15, 23, 42, 0.18);
+    --text: #0f172a;
+    --text-muted: #475569;
+    --text-dim: #64748b;
+    --shadow: 0 10px 28px rgba(15, 23, 42, 0.07);
+
+    --bc: #0284c7;
+    --sac: #ea580c;
+    --residual: #059669;
+    --other: #7c3aed;
+    --ok: #059669;
+    --warn: #d97706;
+    --danger: #e11d48;
+    --info: #0284c7;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(900px 420px at 8% -5%, var(--bg-grad-1), transparent 60%),
+      radial-gradient(800px 380px at 92% -10%, var(--bg-grad-2), transparent 60%);
+    background-attachment: fixed;
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 13.5px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── Topbar ───────────────────────────────────────────────────────────── */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    background: var(--glass);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1560px;
+    margin: 0 auto;
+    padding: 11px 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+  }
+  .brand-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(52, 211, 153, 0.22));
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    display: grid;
+    place-items: center;
+    color: var(--bc);
+    flex-shrink: 0;
+  }
+  .brand-title {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .brand-sub {
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .segmented {
+    display: inline-flex;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .segmented button {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .segmented button.active {
+    background: var(--surface-3);
+    color: var(--text);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+  }
+
+  .ssh-input {
+    display: none;
+    align-items: center;
+    gap: 5px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 3px 9px;
+  }
+  .ssh-input.visible { display: inline-flex; }
+  .ssh-input input {
+    background: transparent;
+    border: none;
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    width: 105px;
+    outline: none;
+  }
+
+  .btn, select.ctrl-select {
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 6px 11px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: border-color 0.15s, background 0.15s, transform 0.1s;
+  }
+  .btn:hover, select.ctrl-select:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-3);
+  }
+  .btn:active { transform: translateY(1px); }
+  .btn-primary {
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(52, 211, 153, 0.18));
+    border-color: rgba(56, 189, 248, 0.4);
+  }
+
+  .live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ok);
+    flex-shrink: 0;
+  }
+  .dot.pulse {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.7);
+    animation: pulse 2s infinite;
+  }
+  .dot.warn { background: var(--warn); animation: none; }
+  .dot.danger { background: var(--danger); animation: none; }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.65); }
+    70% { box-shadow: 0 0 0 8px rgba(52, 211, 153, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+  }
+
+  /* ── Container & Grid ─────────────────────────────────────────────────── */
+  .container {
+    max-width: 1560px;
+    margin: 0 auto;
+    padding: 18px 22px 44px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .error-banner {
+    display: none;
+    padding: 11px 16px;
+    border-radius: var(--radius-sm);
+    background: rgba(251, 113, 133, 0.12);
+    border: 1px solid rgba(251, 113, 133, 0.35);
+    color: var(--danger);
+    font-size: 12.5px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .error-banner.visible { display: flex; }
+
+  /* ── KPI Strip ────────────────────────────────────────────────────────── */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+  }
+  @media (max-width: 1100px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 620px) { .kpi-grid { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .kpi-card {
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+    position: relative;
+  }
+  .kpi-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .kpi-value {
+    font-size: 30px;
+    font-weight: 750;
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+  }
+  .kpi-foot {
+    font-size: 12px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .method-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .mbar-row {
+    display: grid;
+    grid-template-columns: 78px 1fr 48px;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .mbar-track {
+    height: 7px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    overflow: hidden;
+  }
+  .mbar-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.35s ease;
+  }
+
+  /* ── Badges & Pills ───────────────────────────────────────────────────── */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+  .badge-bc { background: rgba(56, 189, 248, 0.14); color: var(--bc); border: 1px solid rgba(56, 189, 248, 0.3); }
+  .badge-sac { background: rgba(251, 146, 60, 0.14); color: var(--sac); border: 1px solid rgba(251, 146, 60, 0.3); }
+  .badge-residual { background: rgba(52, 211, 153, 0.14); color: var(--residual); border: 1px solid rgba(52, 211, 153, 0.3); }
+  .badge-other { background: rgba(167, 139, 250, 0.14); color: var(--other); border: 1px solid rgba(167, 139, 250, 0.3); }
+
+  .badge-ok { background: rgba(52, 211, 153, 0.14); color: var(--ok); }
+  .badge-warn { background: rgba(251, 191, 36, 0.16); color: var(--warn); }
+  .badge-danger { background: rgba(251, 113, 133, 0.16); color: var(--danger); }
+  .badge-info { background: rgba(56, 189, 248, 0.14); color: var(--info); }
+  .badge-dim { background: var(--surface-3); color: var(--text-muted); }
+
+  /* ── Section Header ───────────────────────────────────────────────────── */
+  .card-head {
+    padding: 13px 18px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .card-title {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .card-body { padding: 16px 18px; }
+
+  /* ── Chart Panel ──────────────────────────────────────────────────────── */
+  .metric-tabs {
+    display: flex;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .tab-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .tab-btn:hover { color: var(--text); background: var(--surface-2); }
+  .tab-btn.active {
+    background: var(--surface-3);
+    color: var(--text);
+    border-color: var(--border-strong);
+  }
+
+  .chart-toolbar {
+    padding: 10px 18px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+  .toolbar-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .filter-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    opacity: 0.42;
+    transition: all 0.15s;
+  }
+  .filter-pill.on { opacity: 1; border-color: var(--border-strong); }
+  .swatch {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+  .slider-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text-muted);
+  }
+  .slider-wrap input[type="range"] {
+    width: 96px;
+    accent-color: var(--bc);
+    cursor: pointer;
+  }
+
+  .chart-wrap {
+    position: relative;
+    height: 360px;
+    padding: 12px 16px 14px;
+    user-select: none;
+  }
+  canvas#mainChart {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: crosshair;
+  }
+  .chart-tooltip {
+    position: absolute;
+    pointer-events: none;
+    display: none;
+    min-width: 205px;
+    max-width: 290px;
+    background: var(--glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    padding: 10px 12px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    font-size: 12px;
+    z-index: 20;
+  }
+  .tt-head {
+    font-weight: 700;
+    margin-bottom: 6px;
+    padding-bottom: 5px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .tt-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 2px 0;
+  }
+  .tt-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-muted);
+  }
+
+  .chart-legend {
+    padding: 10px 18px 14px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 10px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .legend-item:hover { border-color: var(--border-strong); }
+  .legend-item.muted { opacity: 0.35; }
+  .legend-item.selected { border-color: var(--bc); background: var(--surface-3); }
+
+  /* ── Main 2-Col Operational Grid ──────────────────────────────────────── */
+  .main-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 1180px) { .main-grid { grid-template-columns: 1fr; } }
+
+  .col-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-width: 0;
+  }
+
+  /* ── Tables ───────────────────────────────────────────────────────────── */
+  .table-wrap { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  th {
+    text-align: left;
+    font-size: 11px;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-dim);
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  td {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+  tbody tr { transition: background 0.12s; }
+  tbody tr.clickable { cursor: pointer; }
+  tbody tr.clickable:hover { background: var(--surface-2); }
+  tbody tr.selected { background: rgba(56, 189, 248, 0.09); }
+  tbody tr:last-child td { border-bottom: none; }
+
+  .prog-wrap { min-width: 115px; }
+  .prog-bar {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    overflow: hidden;
+    margin-bottom: 4px;
+  }
+  .prog-fill {
+    height: 100%;
+    border-radius: 999px;
+  }
+  .prog-meta {
+    font-size: 11px;
+    color: var(--text-muted);
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  /* ── Inspector Panel ──────────────────────────────────────────────────── */
+  .inspector-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 16px;
+  }
+  @media (max-width: 760px) { .inspector-grid { grid-template-columns: 1fr; } }
+
+  .arg-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+  .arg-chip {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 3px 8px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  .arg-chip strong { color: var(--text); font-weight: 650; }
+
+  .fail-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .fail-row {
+    display: grid;
+    grid-template-columns: 120px 1fr 44px;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .fail-bar-bg {
+    height: 8px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    overflow: hidden;
+  }
+  .fail-bar {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--warn), var(--danger));
+  }
+
+  .ep-matrix {
+    display: grid;
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .ep-cell {
+    aspect-ratio: 1;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 650;
+    border: 1px solid transparent;
+    cursor: default;
+    transition: transform 0.1s;
+  }
+  .ep-cell:hover { transform: scale(1.12); z-index: 2; }
+  .ep-ok { background: rgba(52, 211, 153, 0.22); color: var(--ok); border-color: rgba(52, 211, 153, 0.45); }
+  .ep-p1 { background: rgba(56, 189, 248, 0.18); color: var(--bc); border-color: rgba(56, 189, 248, 0.4); }
+  .ep-fail { background: rgba(251, 113, 133, 0.16); color: var(--danger); border-color: rgba(251, 113, 133, 0.32); }
+  .ep-unstable { background: rgba(251, 191, 36, 0.22); color: var(--warn); border-color: rgba(251, 191, 36, 0.5); }
+
+  .ep-legend {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-top: 9px;
+  }
+
+  /* ── Logs Terminal ────────────────────────────────────────────────────── */
+  .log-controls {
+    padding: 10px 14px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .log-controls select {
+    max-width: 240px;
+    flex: 1 1 160px;
+  }
+  .log-search {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    padding: 5px 9px;
+    font-size: 12px;
+    width: 130px;
+    outline: none;
+  }
+  .log-search:focus { border-color: var(--bc); }
+
+  .terminal {
+    background: #06080d;
+    color: #cbd5e1;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.55;
+    padding: 12px 14px;
+    height: 360px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  [data-theme="light"] .terminal {
+    background: #0f172a;
+    color: #e2e8f0;
+  }
+  .log-line { padding: 1px 4px; border-radius: 3px; }
+  .log-line.eval { background: rgba(52, 211, 153, 0.10); color: #86efac; }
+  .log-line.err { background: rgba(251, 113, 133, 0.14); color: #fda4af; }
+  .log-line.head { color: #7dd3fc; }
+
+  /* ── Media Gallery ────────────────────────────────────────────────────── */
+  .media-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 14px;
+  }
+  .media-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    overflow: hidden;
+    cursor: pointer;
+    transition: transform 0.15s, border-color 0.15s;
+  }
+  .media-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--border-strong);
+  }
+  .media-thumb {
+    aspect-ratio: 16 / 9;
+    background: #05070b;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+  }
+  .media-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .media-meta {
+    padding: 9px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .media-name {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* ── Modal Lightbox ───────────────────────────────────────────────────── */
+  .modal {
+    position: fixed;
+    inset: 0;
+    background: rgba(3, 6, 12, 0.82);
+    backdrop-filter: blur(8px);
+    display: none;
+    place-items: center;
+    z-index: 100;
+    padding: 24px;
+  }
+  .modal.open { display: grid; }
+  .modal-box {
+    max-width: 92vw;
+    max-height: 90vh;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  }
+  .modal-head {
+    padding: 11px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .modal-img-wrap {
+    background: #05070b;
+    padding: 12px;
+    overflow: auto;
+    display: grid;
+    place-items: center;
+  }
+  .modal-img-wrap img {
+    max-width: 86vw;
+    max-height: 76vh;
+    object-fit: contain;
+  }
+
+  .empty {
+    padding: 26px 16px;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 12.5px;
+  }
+  .sub-h {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+    margin: 0 0 9px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .alert-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 12px;
+    padding: 5px 8px;
+    border-radius: 7px;
+    background: var(--surface-2);
+    border-left: 3px solid var(--warn);
+  }
+  .alert-item.danger { border-left-color: var(--danger); }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 19h14"/>
+          <path d="M6 15l-2-8 5 4 3-7 3 7 5-4-2 8H6z"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">
+          Queens Kiss <span style="color:var(--text-dim);font-weight:400">/</span> RL Mission Control
+        </div>
+        <div class="brand-sub" id="sourceSubtitle">NexArm MuJoCo V3 · Vision-BC, Vision-SAC &amp; Residual-SAC</div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="segmented" role="group" aria-label="Datenquelle">
+        <button id="srcLocalBtn" class="active" type="button">Lokal</button>
+        <button id="srcSshBtn" type="button">Cluster (SSH)</button>
+      </div>
+
+      <div class="ssh-input" id="sshInputWrap" title="SSH Host-Alias aus ~/.ssh/config">
+        <span style="color:var(--text-dim);font-size:11px">SSH</span>
+        <input id="sshHostInput" type="text" value="sztu-gpu" spellcheck="false" />
+      </div>
+
+      <select id="refreshSelect" class="ctrl-select" title="Auto-Refresh Intervall">
+        <option value="0">Auto: Aus</option>
+        <option value="5">Auto: 5 s</option>
+        <option value="15" selected>Auto: 15 s</option>
+        <option value="30">Auto: 30 s</option>
+      </select>
+
+      <button id="refreshBtn" class="btn btn-primary" type="button">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+          <path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>
+        </svg>
+        Aktualisieren
+      </button>
+
+      <button id="themeBtn" class="btn" type="button" title="Hell / Dunkel umschalten">☾</button>
+
+      <div class="live-pill">
+        <span class="dot pulse" id="statusDot"></span>
+        <span class="mono" id="statusText">Lade…</span>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+  <div class="error-banner" id="errorBanner">
+    <span id="errorText"></span>
+    <button class="btn" id="errorFallbackBtn" type="button" style="display:none">Auf Lokal wechseln</button>
+  </div>
+
+  <!-- KPI Strip -->
+  <section class="kpi-grid">
+    <div class="card kpi-card">
+      <div class="kpi-label">
+        <span>Bester Eval-Erfolg</span>
+        <span id="kpiBestBadge" class="badge badge-dim">—</span>
+      </div>
+      <div class="kpi-value mono" id="kpiBestVal">—</div>
+      <div class="kpi-foot" id="kpiBestFoot">Warte auf Daten…</div>
+    </div>
+
+    <div class="card kpi-card">
+      <div class="kpi-label">
+        <span>Methoden-Vergleich (Peak Ø)</span>
+        <span class="mono" style="font-size:11px;color:var(--text-dim)">50 Eval-Ep.</span>
+      </div>
+      <div class="method-bars" id="kpiMethodBars">
+        <div class="empty" style="padding:6px">Keine Läufe</div>
+      </div>
+    </div>
+
+    <div class="card kpi-card">
+      <div class="kpi-label">
+        <span>Cluster &amp; Läufe</span>
+        <span id="kpiJobsBadge" class="badge badge-dim">Lokal</span>
+      </div>
+      <div class="kpi-value mono" id="kpiRunsVal">—</div>
+      <div class="kpi-foot" id="kpiRunsFoot">—</div>
+    </div>
+
+    <div class="card kpi-card">
+      <div class="kpi-label">
+        <span>Health &amp; Collapse-Wächter</span>
+        <span id="kpiHealthBadge" class="badge badge-ok">OK</span>
+      </div>
+      <div id="kpiAlertsWrap" style="display:flex;flex-direction:column;gap:5px;max-height:78px;overflow:auto;">
+        <div style="color:var(--text-muted);font-size:12.5px">Keine Auffälligkeiten erkannt.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Hero Learning Curves -->
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">Lernkurven</div>
+      <div class="metric-tabs" id="metricTabs">
+        <button class="tab-btn active" data-metric="succ">Eval Success</button>
+        <button class="tab-btn" data-metric="phase1">Phase 1</button>
+        <button class="tab-btn" data-metric="ret">Return</button>
+        <button class="tab-btn" data-metric="train_succ">Exploration</button>
+        <button class="tab-btn" data-metric="c_loss">Critic Loss</button>
+        <button class="tab-btn" data-metric="q">Q-Wert</button>
+        <button class="tab-btn" data-metric="alpha">Alpha (log)</button>
+        <button class="tab-btn" data-metric="bc_loss">BC Reg Loss</button>
+        <button class="tab-btn" data-metric="bc_mse">BC Train/Val MSE</button>
+      </div>
+    </div>
+
+    <div class="chart-toolbar">
+      <div class="toolbar-group">
+        <button class="filter-pill on" data-method="bc"><span class="swatch" style="background:var(--bc)"></span>Vision-BC</button>
+        <button class="filter-pill on" data-method="sac"><span class="swatch" style="background:var(--sac)"></span>Vision-SAC</button>
+        <button class="filter-pill on" data-method="residual"><span class="swatch" style="background:var(--residual)"></span>Residual-SAC</button>
+      </div>
+
+      <div class="toolbar-group">
+        <div class="segmented" id="chartModeSeg">
+          <button data-mode="both" class="active" type="button">Ø ± Std + Seeds</button>
+          <button data-mode="mean" type="button">Nur Ø ± Std</button>
+          <button data-mode="seeds" type="button">Nur Seeds</button>
+        </div>
+
+        <label class="slider-wrap">
+          <span>Glättung</span>
+          <input id="smoothSlider" type="range" min="0" max="0.85" step="0.05" value="0.25" />
+          <span class="mono" id="smoothVal" style="min-width:30px">0.25</span>
+        </label>
+
+        <button id="peakToggleBtn" class="btn" type="button" style="padding:4px 9px">◆ Peaks: An</button>
+      </div>
+    </div>
+
+    <div class="chart-wrap">
+      <canvas id="mainChart"></canvas>
+      <div class="chart-tooltip" id="chartTooltip"></div>
+    </div>
+
+    <div class="chart-legend" id="chartLegend"></div>
+  </section>
+
+  <!-- Operational 2-Col Grid -->
+  <section class="main-grid">
+    <!-- Left Column: Runs Matrix + Selected Run Inspector -->
+    <div class="col-stack">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">
+            Trainingsläufe &amp; Seeds
+            <span class="badge badge-dim mono" id="runsCountBadge">0</span>
+          </div>
+          <span style="font-size:11.5px;color:var(--text-muted)">Zeile anklicken für Checkpoint- &amp; Fehleranalyse</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Run</th>
+                <th>Status</th>
+                <th>Fortschritt</th>
+                <th>Aktuell</th>
+                <th>Peak</th>
+                <th>Phase 1</th>
+                <th>Return</th>
+                <th>Drop</th>
+                <th>Health</th>
+              </tr>
+            </thead>
+            <tbody id="runsTableBody">
+              <tr><td colspan="9" class="empty">Lade Trainingsläufe…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" id="inspectorCard">
+        <div class="card-head">
+          <div class="card-title">
+            Run-Inspektor
+            <span id="inspRunBadge" class="badge badge-dim">Kein Run gewählt</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:11.5px;color:var(--text-muted)">Checkpoint:</span>
+            <select id="ckptSelect" class="ctrl-select" style="padding:4px 8px;min-width:130px"></select>
+          </div>
+        </div>
+        <div class="card-body" id="inspectorBody">
+          <div class="empty">Wähle oben einen Run aus, um Hyperparameter, Fehlerursachen und das 50-Episoden-Raster zu sehen.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column: Slurm Queue + Live Logs -->
+    <div class="col-stack">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">
+            Slurm-Queue
+            <span class="badge badge-dim mono" id="slurmCountBadge">0</span>
+          </div>
+          <span class="mono" style="font-size:11.5px;color:var(--text-muted)" id="slurmMeta">—</span>
+        </div>
+        <div class="table-wrap" id="slurmBody">
+          <div class="empty">Keine Slurm-Daten (Lokalmodus). Wechsle oben auf <strong>Cluster (SSH)</strong> für Live-Jobs.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">Live-Logs</div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <div class="segmented" id="logFilterSeg">
+              <button data-filter="all" class="active" type="button">Alle</button>
+              <button data-filter="eval" type="button">Eval</button>
+              <button data-filter="error" type="button">Fehler</button>
+            </div>
+          </div>
+        </div>
+        <div class="log-controls">
+          <select id="logSelect" class="ctrl-select"></select>
+          <input id="logSearch" class="log-search" type="text" placeholder="Text filtern…" />
+          <button id="logRefreshBtn" class="btn" type="button" style="padding:5px 9px">↻</button>
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-muted);cursor:pointer;margin-left:auto">
+            <input id="logAutoScroll" type="checkbox" checked /> Auto-Scroll
+          </label>
+        </div>
+        <div class="terminal" id="logTerminal">Keine Log-Datei ausgewählt.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Rollout GIFs & Artifact Gallery -->
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">
+        Rollout-GIFs &amp; Visualisierungen
+        <span class="badge badge-dim mono" id="mediaCountBadge">0</span>
+      </div>
+      <span style="font-size:11.5px;color:var(--text-muted)">Anklicken zum Vergrößern</span>
+    </div>
+    <div class="card-body">
+      <div class="media-grid" id="mediaGrid">
+        <div class="empty">Keine GIFs oder Plots in outputs/rl gefunden.</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Lightbox Modal -->
+<div class="modal" id="mediaModal" role="dialog" aria-modal="true">
+  <div class="modal-box">
+    <div class="modal-head">
+      <strong id="modalTitle">Vorschau</strong>
+      <button class="btn" id="modalCloseBtn" type="button">Schließen ✕</button>
+    </div>
+    <div class="modal-img-wrap">
+      <img id="modalImg" alt="Rollout Vorschau" />
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const BOOT = __DASHBOARD_BOOT__;
+
+  const METHOD_META = {
+    bc:       { label: "Vision-BC",    color: "#38bdf8", lightColor: "#0284c7", badge: "badge-bc" },
+    sac:      { label: "Vision-SAC",   color: "#fb923c", lightColor: "#ea580c", badge: "badge-sac" },
+    residual: { label: "Residual-SAC", color: "#34d399", lightColor: "#059669", badge: "badge-residual" },
+    other:    { label: "Other",        color: "#a78bfa", lightColor: "#7c3aed", badge: "badge-other" },
+  };
+  const SEED_DASH = [[], [6, 3], [2, 3], [9, 3, 2, 3], [4, 2]];
+
+  const METRICS = {
+    succ:       { label: "Eval Success",       unit: "%",  scale: 100, yMin: 0, yMax: 100, log: false, bcRef: true },
+    phase1:     { label: "Phase 1 (König)",    unit: "%",  scale: 100, yMin: 0, yMax: 100, log: false, bcRef: true },
+    ret:        { label: "Eval Return",        unit: "",   scale: 1,   yMin: null, yMax: null, log: false, bcRef: true },
+    train_succ: { label: "Exploration Success",unit: "%",  scale: 100, yMin: 0, yMax: 100, log: false, bcRef: false },
+    c_loss:     { label: "Critic Loss",        unit: "",   scale: 1,   yMin: 0, yMax: null, log: false, bcRef: false },
+    q:          { label: "Mittlerer Q-Wert",   unit: "",   scale: 1,   yMin: null, yMax: null, log: false, bcRef: false },
+    alpha:      { label: "Entropy Alpha",      unit: "",   scale: 1,   yMin: null, yMax: null, log: true,  bcRef: false },
+    bc_loss:    { label: "BC Regulariser Loss",unit: "",   scale: 1,   yMin: 0, yMax: null, log: false, bcRef: false },
+    bc_mse:     { label: "BC Train / Val MSE", unit: "",   scale: 1,   yMin: null, yMax: null, log: true,  bcRef: false },
+  };
+
+  const state = {
+    source: BOOT.defaultSource || "local",
+    sshHost: BOOT.sshHost || "sztu-gpu",
+    remoteRoot: BOOT.remoteRoot || "/data/keckmarius/queens_kiss",
+    refreshSec: 15,
+    timer: null,
+    snapshot: null,
+    metric: "succ",
+    chartMode: "both", // both | mean | seeds
+    methods: { bc: true, sac: true, residual: true, other: true },
+    hiddenRuns: new Set(),
+    smooth: 0.25,
+    showPeaks: true,
+    selectedRunId: null,
+    selectedCkpt: null,
+    selectedLog: null,
+    logFilter: "all",
+    logLinesRaw: [],
+    hoverX: null,
+    chartGeom: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function methodColor(m) {
+    const isLight = document.documentElement.dataset.theme === "light";
+    const meta = METHOD_META[m] || METHOD_META.other;
+    return isLight ? meta.lightColor : meta.color;
+  }
+
+  function fmtPct(v) { return v == null ? "—" : (v * 100).toFixed(0) + "%"; }
+  function fmtNum(v, d = 2) { return v == null ? "—" : Number(v).toFixed(d); }
+  function fmtStep(n) {
+    if (n == null) return "—";
+    if (n >= 1000) return (n / 1000).toFixed(n % 1000 === 0 ? 0 : 1) + "k";
+    return String(n);
+  }
+  function fmtAge(sec) {
+    if (sec == null) return "—";
+    if (sec < 60) return `vor ${Math.round(sec)} s`;
+    if (sec < 3600) return `vor ${Math.round(sec / 60)} min`;
+    if (sec < 86400) return `vor ${(sec / 3600).toFixed(1)} h`;
+    return `vor ${(sec / 86400).toFixed(1)} d`;
+  }
+  function fmtBytes(b) {
+    if (b == null) return "";
+    if (b < 1024) return `${b} B`;
+    if (b < 1048576) return `${(b / 1024).toFixed(1)} KB`;
+    return `${(b / 1048576).toFixed(1)} MB`;
+  }
+  function apiParams(extra = {}) {
+    const p = new URLSearchParams({
+      source: state.source,
+      host: state.sshHost,
+      remote: state.remoteRoot,
+      ...extra,
+    });
+    return p.toString();
+  }
+
+  // ── Data Fetching ──────────────────────────────────────────────────────
+  async function fetchSnapshot() {
+    setStatus("warn", "Aktualisiere…");
+    try {
+      const res = await fetch(`/api/snapshot?${apiParams()}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      state.snapshot = data;
+      hideError();
+
+      const srcLabel = data.source === "ssh" ? `SSH · ${data.host}` : "Lokal";
+      const ts = new Date(data.timestamp * 1000).toLocaleTimeString("de-DE");
+      setStatus("ok", `${srcLabel} · ${ts}`);
+      $("sourceSubtitle").textContent = data.source === "ssh"
+        ? `Verbunden mit ${data.host}:${data.remote_root}`
+        : `Lokaler Ordner: ${data.out_dir}`;
+
+      // Auto-select best or first non-BC run if none selected
+      const runs = data.runs || [];
+      if (!state.selectedRunId || !runs.some((r) => r.id === state.selectedRunId)) {
+        const sacOrRes = runs.filter((r) => r.method !== "bc");
+        const pick = sacOrRes.length
+          ? sacOrRes.reduce((a, b) => ((b.health.peak_succ ?? -1) > (a.health.peak_succ ?? -1) ? b : a), sacOrRes[0])
+          : runs[0];
+        state.selectedRunId = pick ? pick.id : null;
+        state.selectedCkpt = null;
+      }
+
+      renderAll();
+      if (state.selectedRunId) fetchEvalDetail();
+      syncLogSelector();
+    } catch (err) {
+      setStatus("danger", "Verbindungsfehler");
+      showError(err.message || String(err));
+    }
+  }
+
+  function setStatus(kind, text) {
+    const dot = $("statusDot");
+    dot.className = "dot " + (kind === "ok" ? "pulse" : kind);
+    $("statusText").textContent = text;
+  }
+
+  function showError(msg) {
+    $("errorText").textContent = `Fehler beim Laden (${state.source === "ssh" ? "SSH " + state.sshHost : "Lokal"}): ${msg}`;
+    $("errorFallbackBtn").style.display = state.source === "ssh" ? "inline-flex" : "none";
+    $("errorBanner").classList.add("visible");
+  }
+  function hideError() {
+    $("errorBanner").classList.remove("visible");
+  }
+
+  // ── KPI Rendering ──────────────────────────────────────────────────────
+  function renderKPIs() {
+    const snap = state.snapshot;
+    if (!snap) return;
+    const runs = snap.runs || [];
+
+    // 1. Best Eval Success
+    let bestRun = null;
+    for (const r of runs) {
+      if (r.health.peak_succ != null && (!bestRun || r.health.peak_succ > bestRun.health.peak_succ)) {
+        bestRun = r;
+      }
+    }
+    const bcRuns = runs.filter((r) => r.method === "bc" && r.health.peak_succ != null);
+    const bcMean = bcRuns.length ? bcRuns.reduce((s, r) => s + r.health.peak_succ, 0) / bcRuns.length : null;
+
+    if (bestRun) {
+      const m = METHOD_META[bestRun.method] || METHOD_META.other;
+      $("kpiBestVal").textContent = fmtPct(bestRun.health.peak_succ);
+      $("kpiBestVal").style.color = methodColor(bestRun.method);
+      $("kpiBestBadge").className = `badge ${m.badge}`;
+      $("kpiBestBadge").textContent = `${m.label} · ${bestRun.seed}`;
+      const delta = (bcMean != null && bestRun.method !== "bc")
+        ? `<span class="badge badge-ok mono">${bestRun.health.peak_succ >= bcMean ? "+" : ""}${((bestRun.health.peak_succ - bcMean) * 100).toFixed(0)} pp vs BC</span>`
+        : "";
+      $("kpiBestFoot").innerHTML = `Peak bei Step <span class="mono">${fmtStep(bestRun.health.peak_step)}</span> ${delta}`;
+    } else {
+      $("kpiBestVal").textContent = "—";
+      $("kpiBestVal").style.color = "";
+      $("kpiBestBadge").className = "badge badge-dim";
+      $("kpiBestBadge").textContent = "Keine Runs";
+      $("kpiBestFoot").textContent = "Noch keine Eval-Ergebnisse vorhanden.";
+    }
+
+    // 2. Method Mean Comparison
+    const barsEl = $("kpiMethodBars");
+    const methodKeys = ["bc", "sac", "residual"];
+    const barRows = methodKeys.map((mk) => {
+      const grp = runs.filter((r) => r.method === mk && r.health.peak_succ != null);
+      if (!grp.length) return null;
+      const meanPeak = grp.reduce((s, r) => s + r.health.peak_succ, 0) / grp.length;
+      const col = methodColor(mk);
+      const lbl = METHOD_META[mk].label.replace("Vision-", "").replace("-SAC", "");
+      return `
+        <div class="mbar-row">
+          <span style="color:var(--text-muted);font-weight:600">${esc(lbl)} <span class="mono" style="font-size:10.5px;color:var(--text-dim)">(${grp.length})</span></span>
+          <div class="mbar-track"><div class="mbar-fill" style="width:${Math.round(meanPeak * 100)}%;background:${col}"></div></div>
+          <span class="mono" style="text-align:right;font-weight:700">${(meanPeak * 100).toFixed(0)}%</span>
+        </div>`;
+    }).filter(Boolean);
+    barsEl.innerHTML = barRows.length ? barRows.join("") : `<div class="empty" style="padding:6px">Keine Eval-Daten</div>`;
+
+    // 3. Jobs & Runs
+    const jobs = snap.jobs || [];
+    const runningJobs = jobs.filter((j) => j.state === "RUNNING").length;
+    const pendingJobs = jobs.filter((j) => j.state === "PENDING").length;
+    if (snap.has_slurm) {
+      $("kpiJobsBadge").className = runningJobs > 0 ? "badge badge-ok" : "badge badge-dim";
+      $("kpiJobsBadge").textContent = runningJobs > 0 ? `${runningJobs} aktiv` : "Idle";
+      $("kpiRunsVal").textContent = `${runningJobs} / ${jobs.length}`;
+      $("kpiRunsFoot").innerHTML = `<span class="mono">${pendingJobs}</span> wartend · <span class="mono">${runs.length}</span> Runs erfasst`;
+    } else {
+      $("kpiJobsBadge").className = "badge badge-info";
+      $("kpiJobsBadge").textContent = "Lokal";
+      $("kpiRunsVal").textContent = `${runs.length} Runs`;
+      const done = runs.filter((r) => r.health.status === "completed").length;
+      const latestAge = runs.map((r) => r.updated_age_s).filter((x) => x != null);
+      const minAge = latestAge.length ? Math.min(...latestAge) : null;
+      $("kpiRunsFoot").innerHTML = `<span class="mono">${done}</span> fertig · Stand ${fmtAge(minAge)}`;
+    }
+
+    // 4. Health & Alerts
+    const allAlerts = [];
+    for (const r of runs) {
+      for (const a of (r.health.alerts || [])) {
+        allAlerts.push({ run: r.id, ...a });
+      }
+    }
+    const dangerCount = allAlerts.filter((a) => a.level === "danger").length;
+    const hb = $("kpiHealthBadge");
+    if (dangerCount > 0) {
+      hb.className = "badge badge-danger";
+      hb.textContent = `${dangerCount} Collapse`;
+    } else if (allAlerts.length > 0) {
+      hb.className = "badge badge-warn";
+      hb.textContent = `${allAlerts.length} Hinweis${allAlerts.length > 1 ? "e" : ""}`;
+    } else {
+      hb.className = "badge badge-ok";
+      hb.textContent = "Stabil";
+    }
+    const aw = $("kpiAlertsWrap");
+    if (!allAlerts.length) {
+      aw.innerHTML = `<div style="color:var(--text-muted);font-size:12px">Alle ${runs.length} Läufe ohne Collapse- oder Stabilitätswarnung.</div>`;
+    } else {
+      aw.innerHTML = allAlerts.slice(0, 6).map((a) => `
+        <div class="alert-item ${a.level === "danger" ? "danger" : ""}">
+          <div><strong class="mono">${esc(a.run)}</strong>: ${esc(a.message)}</div>
+        </div>
+      `).join("");
+    }
+  }
+
+  // ── Chart Computation & Rendering ──────────────────────────────────────
+  function smoothEMA(values, alpha) {
+    if (!alpha || alpha <= 0) return values.slice();
+    const out = [];
+    let acc = null;
+    for (const v of values) {
+      if (v == null || !Number.isFinite(v)) {
+        out.push(null);
+      } else {
+        acc = acc == null ? v : alpha * acc + (1 - alpha) * v;
+        out.push(acc);
+      }
+    }
+    return out;
+  }
+
+  function buildChartDatasets() {
+    const snap = state.snapshot;
+    if (!snap) return { lines: [], bands: [], bcRef: null, releaseStep: null, xLabel: "Environment Steps" };
+    const cfg = METRICS[state.metric];
+    const runs = (snap.runs || []).filter((r) => state.methods[r.method] && !state.hiddenRuns.has(r.id));
+
+    // Special metric: BC Train / Val MSE
+    if (state.metric === "bc_mse") {
+      const lines = [];
+      for (const r of runs) {
+        if (!r.bc_hist || !r.bc_hist.step) continue;
+        const steps = r.bc_hist.step;
+        const seedIdx = r.seed_num ?? 0;
+        const col = methodColor("bc");
+        lines.push({
+          id: `${r.id} (val)`,
+          runId: r.id,
+          label: `${r.seed} val MSE`,
+          color: col,
+          dash: SEED_DASH[seedIdx % SEED_DASH.length],
+          width: 2.2,
+          points: steps.map((x, i) => ({ x, y: r.bc_hist.val_mse[i], raw: r.bc_hist.val_mse[i] })).filter((p) => p.y > 0),
+          peak: null,
+        });
+        lines.push({
+          id: `${r.id} (train)`,
+          runId: r.id,
+          label: `${r.seed} train MSE`,
+          color: "#94a3b8",
+          dash: [4, 4],
+          width: 1.4,
+          points: steps.map((x, i) => ({ x, y: r.bc_hist.train_mse[i], raw: r.bc_hist.train_mse[i] })).filter((p) => p.y > 0),
+          peak: null,
+        });
+      }
+      return { lines, bands: [], bcRef: null, releaseStep: null, xLabel: "Gradient Steps (Vision-BC)" };
+    }
+
+    // BC reference dashed line (mean across BC seeds)
+    let bcRef = null;
+    if (cfg.bcRef && state.methods.bc) {
+      const bcVals = (snap.runs || [])
+        .filter((r) => r.method === "bc" && !state.hiddenRuns.has(r.id))
+        .map((r) => {
+          const arr = r.series[state.metric] || [];
+          const v = arr.find((x) => x != null);
+          return v != null ? v * cfg.scale : null;
+        })
+        .filter((x) => x != null);
+      if (bcVals.length) {
+        bcRef = bcVals.reduce((a, b) => a + b, 0) / bcVals.length;
+      }
+    }
+
+    // RL runs with multi-point series
+    const rlRuns = runs.filter((r) => r.method !== "bc" && (r.series.steps || []).length > 0);
+    const seedLines = [];
+    const byMethod = {};
+    let releaseStep = null;
+
+    for (const r of rlRuns) {
+      const rawArr = r.series[state.metric] || [];
+      const steps = r.series.steps || [];
+      const mins = r.series.minutes || [];
+      const scaled = rawArr.map((v) => (v == null ? null : v * cfg.scale));
+      const smoothed = smoothEMA(scaled, state.smooth);
+      const pts = [];
+      let peakPt = null;
+      for (let i = 0; i < steps.length; i++) {
+        const y = smoothed[i];
+        const raw = scaled[i];
+        if (y == null || (cfg.log && y <= 0)) continue;
+        const pt = { x: steps[i], y, raw, min: mins[i] };
+        pts.push(pt);
+        if (raw != null && (!peakPt || raw > peakPt.raw)) {
+          peakPt = { x: steps[i], y: raw, raw };
+        }
+      }
+      if (!pts.length) continue;
+      if (r.actor_release && r.actor_release > 0) {
+        releaseStep = releaseStep == null ? r.actor_release : Math.min(releaseStep, r.actor_release);
+      }
+
+      const col = methodColor(r.method);
+      const seedIdx = r.seed_num ?? 0;
+      const isSelected = r.id === state.selectedRunId;
+      seedLines.push({
+        id: r.id,
+        runId: r.id,
+        method: r.method,
+        label: r.id,
+        color: col,
+        dash: state.chartMode === "both" ? [4, 3] : SEED_DASH[seedIdx % SEED_DASH.length],
+        width: isSelected ? 2.6 : (state.chartMode === "both" ? 1.35 : 2.1),
+        alpha: state.chartMode === "both" ? (isSelected ? 0.9 : 0.42) : 0.92,
+        points: pts,
+        peak: state.metric === "succ" || state.metric === "phase1" || state.metric === "ret" ? peakPt : null,
+      });
+
+      if (!byMethod[r.method]) byMethod[r.method] = [];
+      byMethod[r.method].push(pts);
+    }
+
+    // Aggregate Mean ± Std bands per method
+    const bands = [];
+    const meanLines = [];
+    for (const [m, seriesList] of Object.entries(byMethod)) {
+      if (!seriesList.length) continue;
+      const stepMap = new Map();
+      for (const pts of seriesList) {
+        for (const p of pts) {
+          if (!stepMap.has(p.x)) stepMap.set(p.x, []);
+          stepMap.get(p.x).push(p.y);
+        }
+      }
+      const xs = Array.from(stepMap.keys()).sort((a, b) => a - b);
+      const bandPts = [];
+      const linePts = [];
+      for (const x of xs) {
+        const vals = stepMap.get(x);
+        const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+        const variance = vals.reduce((a, b) => a + (b - mean) ** 2, 0) / vals.length;
+        const std = Math.sqrt(variance);
+        bandPts.push({ x, lo: cfg.yMin != null ? Math.max(cfg.yMin, mean - std) : mean - std, hi: cfg.yMax != null ? Math.min(cfg.yMax, mean + std) : mean + std });
+        linePts.push({ x, y: mean, raw: mean, std, n: vals.length });
+      }
+      const col = methodColor(m);
+      if (seriesList.length > 1) {
+        bands.push({ method: m, color: col, points: bandPts });
+      }
+      meanLines.push({
+        id: `${m}_mean`,
+        method: m,
+        label: `${(METHOD_META[m] || METHOD_META.other).label} Ø (${seriesList.length})`,
+        color: col,
+        dash: [],
+        width: 2.8,
+        alpha: 1.0,
+        points: linePts,
+        peak: null,
+      });
+    }
+
+    const lines = state.chartMode === "mean"
+      ? meanLines
+      : state.chartMode === "seeds"
+        ? seedLines
+        : [...seedLines, ...meanLines];
+
+    return {
+      lines,
+      bands: state.chartMode === "seeds" ? [] : bands,
+      bcRef,
+      releaseStep,
+      xLabel: "Environment Steps (10 Hz)",
+    };
+  }
+
+  function renderChart() {
+    const canvas = $("mainChart");
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.max(300, Math.floor(rect.width - 32));
+    const H = Math.max(220, Math.floor(rect.height - 26));
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    canvas.style.width = W + "px";
+    canvas.style.height = H + "px";
+
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+
+    const cfg = METRICS[state.metric];
+    const ds = buildChartDatasets();
+    const isLight = document.documentElement.dataset.theme === "light";
+    const gridCol = isLight ? "rgba(15,23,42,0.08)" : "rgba(148,163,184,0.11)";
+    const textCol = isLight ? "#475569" : "#94a3b8";
+
+    const pad = { l: 56, r: 22, t: 18, b: 36 };
+    const pw = W - pad.l - pad.r;
+    const ph = H - pad.t - pad.b;
+
+    const allPts = ds.lines.flatMap((l) => l.points);
+    if (!allPts.length && ds.bcRef == null) {
+      ctx.fillStyle = textCol;
+      ctx.font = "13px " + getComputedStyle(document.body).fontFamily;
+      ctx.textAlign = "center";
+      ctx.fillText("Keine Daten für diese Metrik vorhanden.", W / 2, H / 2);
+      state.chartGeom = null;
+      return;
+    }
+
+    let xMin = allPts.length ? Math.min(...allPts.map((p) => p.x)) : 0;
+    let xMax = allPts.length ? Math.max(...allPts.map((p) => p.x)) : 100000;
+    if (xMax <= xMin) xMax = xMin + 1000;
+
+    const yVals = allPts.map((p) => p.y);
+    if (ds.bcRef != null) yVals.push(ds.bcRef);
+    for (const b of ds.bands) {
+      for (const p of b.points) { yVals.push(p.lo, p.hi); }
+    }
+    const validY = cfg.log ? yVals.filter((v) => v > 0) : yVals;
+    let yMin = cfg.yMin != null && !cfg.log ? cfg.yMin : Math.min(...validY);
+    let yMax = cfg.yMax != null && !cfg.log ? cfg.yMax : Math.max(...validY);
+    if (cfg.log) {
+      yMin = Math.log10(Math.max(1e-6, yMin));
+      yMax = Math.log10(Math.max(1e-5, yMax));
+      const sp = Math.max(0.5, yMax - yMin);
+      yMin -= sp * 0.08;
+      yMax += sp * 0.08;
+    } else {
+      if (yMax <= yMin) { yMin -= 1; yMax += 1; }
+      if (cfg.yMax == null) yMax += (yMax - yMin) * 0.08;
+      if (cfg.yMin == null) yMin -= (yMax - yMin) * 0.06;
+    }
+
+    const sx = (x) => pad.l + ((x - xMin) / (xMax - xMin)) * pw;
+    const sy = (y) => {
+      const yy = cfg.log ? Math.log10(Math.max(1e-6, y)) : y;
+      return pad.t + ph - ((yy - yMin) / (yMax - yMin)) * ph;
+    };
+    state.chartGeom = { pad, pw, ph, xMin, xMax, yMin, yMax, sx, sy, ds, cfg };
+
+    // Gridlines Y
+    ctx.strokeStyle = gridCol;
+    ctx.lineWidth = 1;
+    ctx.fillStyle = textCol;
+    ctx.font = "11px " + getComputedStyle(document.body).fontFamily;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    const yTicks = 5;
+    for (let i = 0; i <= yTicks; i++) {
+      const t = i / yTicks;
+      const py = pad.t + ph - t * ph;
+      const val = yMin + t * (yMax - yMin);
+      const disp = cfg.log ? Math.pow(10, val) : val;
+      ctx.beginPath();
+      ctx.moveTo(pad.l, py);
+      ctx.lineTo(pad.l + pw, py);
+      ctx.stroke();
+      const lbl = cfg.unit === "%"
+        ? `${Math.round(disp)}%`
+        : cfg.log
+          ? disp.toExponential(1)
+          : Math.abs(disp) >= 10 ? disp.toFixed(1) : disp.toFixed(2);
+      ctx.fillText(lbl, pad.l - 8, py);
+    }
+
+    // Gridlines X
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const xTicks = Math.min(8, Math.max(4, Math.floor(pw / 110)));
+    for (let i = 0; i <= xTicks; i++) {
+      const xv = xMin + (i / xTicks) * (xMax - xMin);
+      const px = sx(xv);
+      ctx.beginPath();
+      ctx.moveTo(px, pad.t);
+      ctx.lineTo(px, pad.t + ph);
+      ctx.stroke();
+      ctx.fillText(fmtStep(Math.round(xv)), px, pad.t + ph + 8);
+    }
+
+    // Actor release marker
+    if (ds.releaseStep != null && ds.releaseStep > xMin && ds.releaseStep < xMax) {
+      const rx = sx(ds.releaseStep);
+      ctx.save();
+      ctx.strokeStyle = isLight ? "rgba(100,116,139,0.35)" : "rgba(148,163,184,0.32)";
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(rx, pad.t);
+      ctx.lineTo(rx, pad.t + ph);
+      ctx.stroke();
+      ctx.fillStyle = textCol;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(`Actor Release (${fmtStep(ds.releaseStep)})`, rx + 5, pad.t + 4);
+      ctx.restore();
+    }
+
+    // BC reference dashed line
+    if (ds.bcRef != null) {
+      const by = sy(ds.bcRef);
+      ctx.save();
+      ctx.strokeStyle = methodColor("bc");
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.moveTo(pad.l, by);
+      ctx.lineTo(pad.l + pw, by);
+      ctx.stroke();
+      ctx.fillStyle = methodColor("bc");
+      ctx.font = "600 11px " + getComputedStyle(document.body).fontFamily;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "bottom";
+      const lbl = cfg.unit === "%" ? `Vision-BC Ø ${ds.bcRef.toFixed(0)}%` : `Vision-BC Ø ${ds.bcRef.toFixed(2)}`;
+      ctx.fillText(lbl, pad.l + pw - 6, by - 4);
+      ctx.restore();
+    }
+
+    // Shaded Mean ± Std bands
+    for (const band of ds.bands) {
+      if (band.points.length < 2) continue;
+      ctx.save();
+      ctx.fillStyle = band.color;
+      ctx.globalAlpha = isLight ? 0.14 : 0.16;
+      ctx.beginPath();
+      band.points.forEach((p, idx) => {
+        const px = sx(p.x), py = sy(p.hi);
+        if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      for (let i = band.points.length - 1; i >= 0; i--) {
+        ctx.lineTo(sx(band.points[i].x), sy(band.points[i].lo));
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Curves
+    for (const line of ds.lines) {
+      if (!line.points.length) continue;
+      ctx.save();
+      ctx.strokeStyle = line.color;
+      ctx.lineWidth = line.width;
+      ctx.globalAlpha = line.alpha ?? 1.0;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      ctx.setLineDash(line.dash || []);
+      ctx.beginPath();
+      line.points.forEach((p, i) => {
+        const px = sx(p.x), py = sy(p.y);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+
+      // Peak diamond marker
+      if (state.showPeaks && line.peak) {
+        const px = sx(line.peak.x), py = sy(line.peak.y);
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = line.color;
+        ctx.beginPath();
+        ctx.moveTo(px, py - 5);
+        ctx.lineTo(px + 5, py);
+        ctx.lineTo(px, py + 5);
+        ctx.lineTo(px - 5, py);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = isLight ? "#fff" : "#080b11";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Hover crosshair
+    if (state.hoverX != null && state.hoverX >= pad.l && state.hoverX <= pad.l + pw) {
+      ctx.save();
+      ctx.strokeStyle = isLight ? "rgba(15,23,42,0.3)" : "rgba(226,232,240,0.32)";
+      ctx.setLineDash([3, 3]);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(state.hoverX, pad.t);
+      ctx.lineTo(state.hoverX, pad.t + ph);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function renderLegend() {
+    const snap = state.snapshot;
+    if (!snap) return;
+    const runs = (snap.runs || []).filter((r) => state.methods[r.method]);
+    const el = $("chartLegend");
+    if (!runs.length) { el.innerHTML = ""; return; }
+    el.innerHTML = runs.map((r) => {
+      const muted = state.hiddenRuns.has(r.id);
+      const sel = r.id === state.selectedRunId;
+      const col = methodColor(r.method);
+      return `
+        <div class="legend-item ${muted ? "muted" : ""} ${sel ? "selected" : ""}" data-run="${esc(r.id)}" title="Klicken zum Aus-/Einblenden">
+          <span class="swatch" style="background:${col}"></span>
+          <span class="mono">${esc(r.id)}</span>
+          <span class="mono" style="color:var(--text-muted)">${fmtPct(r.health.peak_succ)}</span>
+        </div>`;
+    }).join("");
+  }
+
+  function handleChartHover(ev) {
+    const g = state.chartGeom;
+    const tt = $("chartTooltip");
+    if (!g) { tt.style.display = "none"; return; }
+    const canvas = $("mainChart");
+    const rect = canvas.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+    if (mx < g.pad.l || mx > g.pad.l + g.pw || my < g.pad.t || my > g.pad.t + g.ph) {
+      state.hoverX = null;
+      tt.style.display = "none";
+      renderChart();
+      return;
+    }
+
+    const xVal = g.xMin + ((mx - g.pad.l) / g.pw) * (g.xMax - g.xMin);
+    const rows = [];
+    let snappedX = null;
+    for (const l of g.ds.lines) {
+      if (!l.points.length) continue;
+      let best = l.points[0], bestD = Math.abs(l.points[0].x - xVal);
+      for (const p of l.points) {
+        const d = Math.abs(p.x - xVal);
+        if (d < bestD) { best = p; bestD = d; }
+      }
+      if (snappedX == null) snappedX = best.x;
+      rows.push({ label: l.label, color: l.color, y: best.y, raw: best.raw, std: best.std, min: best.min });
+    }
+    if (!rows.length) { tt.style.display = "none"; return; }
+
+    state.hoverX = g.sx(snappedX);
+    renderChart();
+
+    rows.sort((a, b) => (b.y ?? -1e9) - (a.y ?? -1e9));
+    const unit = g.cfg.unit;
+    const fmtVal = (v) => unit === "%" ? `${v.toFixed(1)}%` : (g.cfg.log ? v.toExponential(2) : v.toFixed(3));
+    const minInfo = rows.find((r) => r.min != null)?.min;
+
+    tt.innerHTML = `
+      <div class="tt-head mono">
+        <span>Step ${Number(snappedX).toLocaleString("de-DE")}</span>
+        <span style="color:var(--text-muted);font-weight:500">${minInfo != null ? minInfo.toFixed(0) + " min" : ""}</span>
+      </div>
+      ${rows.slice(0, 10).map((r) => `
+        <div class="tt-row">
+          <span class="tt-name"><span class="swatch" style="background:${r.color}"></span>${esc(r.label)}</span>
+          <span class="mono" style="font-weight:650">${fmtVal(r.y)}${r.std != null ? ` ±${r.std.toFixed(1)}` : ""}</span>
+        </div>
+      `).join("")}
+    `;
+    tt.style.display = "block";
+    const left = mx + 18 + tt.offsetWidth > rect.width ? mx - tt.offsetWidth - 14 : mx + 16;
+    const top = Math.max(8, Math.min(rect.height - tt.offsetHeight - 8, my - 24));
+    tt.style.left = left + "px";
+    tt.style.top = top + "px";
+  }
+
+  // ── Runs Table ─────────────────────────────────────────────────────────
+  function renderRunsTable() {
+    const runs = state.snapshot?.runs || [];
+    $("runsCountBadge").textContent = runs.length;
+    const tbody = $("runsTableBody");
+    if (!runs.length) {
+      tbody.innerHTML = `<tr><td colspan="9" class="empty">Keine Queens-Kiss-Läufe (qk_*) gefunden.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = runs.map((r) => {
+      const m = METHOD_META[r.method] || METHOD_META.other;
+      const h = r.health;
+      const stBadge = {
+        running: `<span class="badge badge-ok"><span class="dot pulse" style="width:6px;height:6px"></span>Running</span>`,
+        completed: `<span class="badge badge-info">Fertig</span>`,
+        stopped: `<span class="badge badge-dim">Gestoppt</span>`,
+        initializing: `<span class="badge badge-warn">Init</span>`,
+      }[h.status] || `<span class="badge badge-dim">${esc(h.status)}</span>`;
+
+      const pct = r.target_steps && h.latest_step != null
+        ? Math.min(100, Math.round((h.latest_step / r.target_steps) * 100))
+        : (h.status === "completed" ? 100 : 0);
+      const col = methodColor(r.method);
+      const etaTxt = r.eta_minutes != null ? `ETA ${r.eta_minutes}m` : fmtAge(r.updated_age_s);
+
+      const latestP1 = (r.series.phase1 || []).filter((x) => x != null).slice(-1)[0];
+      const latestRet = (r.series.ret || []).filter((x) => x != null).slice(-1)[0];
+
+      const healthBadge = h.severity === "danger"
+        ? `<span class="badge badge-danger">Collapse</span>`
+        : h.severity === "warn"
+          ? `<span class="badge badge-warn">Warnung</span>`
+          : `<span class="badge badge-ok">OK</span>`;
+
+      const sel = r.id === state.selectedRunId ? "selected" : "";
+      return `
+        <tr class="clickable ${sel}" data-run="${esc(r.id)}">
+          <td>
+            <div style="display:flex;align-items:center;gap:7px">
+              <span class="badge ${m.badge}">${esc(m.label)}</span>
+              <strong class="mono">${esc(r.seed)}</strong>
+            </div>
+          </td>
+          <td>${stBadge}</td>
+          <td class="prog-wrap">
+            <div class="prog-bar"><div class="prog-fill" style="width:${pct}%;background:${col}"></div></div>
+            <div class="prog-meta mono">
+              <span>${r.method === "bc" ? "BC" : `${fmtStep(h.latest_step)} / ${fmtStep(r.target_steps)}`}</span>
+              <span>${esc(etaTxt)}</span>
+            </div>
+          </td>
+          <td class="mono" style="font-weight:700">${fmtPct(h.latest_succ)}</td>
+          <td class="mono">
+            <strong style="color:${col}">${fmtPct(h.peak_succ)}</strong>
+            ${h.peak_step != null && r.method !== "bc" ? `<span style="color:var(--text-dim);font-size:11px"> @${fmtStep(h.peak_step)}</span>` : ""}
+          </td>
+          <td class="mono">${fmtPct(latestP1)}</td>
+          <td class="mono">${fmtNum(latestRet, 2)}</td>
+          <td class="mono" style="color:${r.discarded >= 15 ? "var(--warn)" : "var(--text-muted)"}">${r.discarded}</td>
+          <td>${healthBadge}</td>
+        </tr>`;
+    }).join("");
+  }
+
+  // ── Run Inspector & 50-Episode Matrix ──────────────────────────────────
+  function renderInspectorHeader() {
+    const run = (state.snapshot?.runs || []).find((r) => r.id === state.selectedRunId);
+    const badge = $("inspRunBadge");
+    const sel = $("ckptSelect");
+    if (!run) {
+      badge.className = "badge badge-dim";
+      badge.textContent = "Kein Run gewählt";
+      sel.innerHTML = "";
+      $("inspectorBody").innerHTML = `<div class="empty">Wähle oben einen Run aus.</div>`;
+      return;
+    }
+    const m = METHOD_META[run.method] || METHOD_META.other;
+    badge.className = `badge ${m.badge}`;
+    badge.textContent = `${m.label} · ${run.seed}`;
+
+    const opts = [];
+    if (run.method === "bc") {
+      opts.push({ val: "bc", label: "BC Final Eval" });
+    } else {
+      const steps = [...(run.ckpt_steps || [])].reverse();
+      const peak = run.health.peak_step;
+      for (const st of steps) {
+        const tag = st === peak ? " ★ Peak" : (st === steps[0] ? " (Neuester)" : "");
+        opts.push({ val: String(st), label: `Step ${st.toLocaleString("de-DE")}${tag}` });
+      }
+    }
+    const curVal = state.selectedCkpt && opts.some((o) => o.val === state.selectedCkpt)
+      ? state.selectedCkpt
+      : (run.health.peak_step != null && opts.some((o) => o.val === String(run.health.peak_step))
+          ? String(run.health.peak_step)
+          : (opts[0]?.val || ""));
+    state.selectedCkpt = curVal;
+    sel.innerHTML = opts.length
+      ? opts.map((o) => `<option value="${esc(o.val)}" ${o.val === curVal ? "selected" : ""}>${esc(o.label)}</option>`).join("")
+      : `<option value="">Keine Eval-JSON</option>`;
+  }
+
+  async function fetchEvalDetail() {
+    renderInspectorHeader();
+    const run = (state.snapshot?.runs || []).find((r) => r.id === state.selectedRunId);
+    if (!run) return;
+    const body = $("inspectorBody");
+
+    const argKeys = ["bc_reg", "bc_reg_end", "actor_delay", "warmup", "init_alpha", "critic_lr", "actor_lr", "utd", "n_step", "batch", "no_dr"];
+    const chips = argKeys
+      .filter((k) => run.args && run.args[k] != null && run.args[k] !== "None")
+      .map((k) => `<span class="arg-chip">${esc(k)}: <strong class="mono">${esc(run.args[k])}</strong></span>`)
+      .join("");
+
+    let detail = null;
+    if (state.selectedCkpt) {
+      try {
+        const res = await fetch(`/api/eval_detail?${apiParams({ run: run.id, step: state.selectedCkpt })}`);
+        if (res.ok) detail = await res.json();
+      } catch (_) {}
+    }
+
+    const summary = detail?.summary || run.best_eval || run.latest_eval;
+    const episodes = detail?.episodes || [];
+
+    const failObj = summary?.failed_checks || {};
+    const totalEps = summary?.episodes || episodes.length || 50;
+    const failEntries = Object.entries(failObj).sort((a, b) => b[1] - a[1]);
+    const failHtml = failEntries.length
+      ? `<div class="fail-list">${failEntries.map(([k, v]) => `
+          <div class="fail-row">
+            <span class="mono" style="color:var(--text-muted)">${esc(k)}</span>
+            <div class="fail-bar-bg"><div class="fail-bar" style="width:${Math.min(100, Math.round((v / totalEps) * 100))}%"></div></div>
+            <span class="mono" style="text-align:right">${v}/${totalEps}</span>
+          </div>`).join("")}</div>`
+      : `<div style="color:var(--ok);font-size:12.5px">Keine fehlgeschlagenen Checks.</div>`;
+
+    const epHtml = episodes.length
+      ? `<div class="ep-matrix">${episodes.map((e) => {
+          const cls = !e.stable ? "ep-unstable" : (e.success ? "ep-ok" : (e.phase1 ? "ep-p1" : "ep-fail"));
+          const tip = `Ep ${e.ep}: ${e.success ? "SUCCESS" : (e.phase1 ? "Phase 1 OK" : "Fail")} | Return ${fmtNum(e.ret, 2)} | King Lift ${fmtNum(e.king_lift_mm, 1)} mm | Queen Err ${fmtNum(e.queen_e5_error_mm, 1)} mm${e.failed ? " | " + e.failed : ""}`;
+          return `<div class="ep-cell ${cls}" title="${esc(tip)}">${e.ep}</div>`;
+        }).join("")}</div>
+        <div class="ep-legend">
+          <span><span class="swatch" style="background:var(--ok)"></span> Erfolg</span>
+          <span><span class="swatch" style="background:var(--bc)"></span> Nur Phase 1</span>
+          <span><span class="swatch" style="background:var(--danger)"></span> Fail</span>
+          <span><span class="swatch" style="background:var(--warn)"></span> Instabil</span>
+        </div>`
+      : `<div class="empty" style="padding:14px">Keine Einzel-Episoden für diesen Checkpoint.</div>`;
+
+    const summaryBar = summary
+      ? `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:12px;font-size:12px;color:var(--text-muted)">
+          <span>Erfolg: <strong class="mono" style="color:var(--text)">${fmtPct(summary.success)}</strong></span>
+          <span>Phase 1: <strong class="mono" style="color:var(--text)">${fmtPct(summary.phase1)}</strong></span>
+          <span>Return: <strong class="mono" style="color:var(--text)">${fmtNum(summary.ret, 2)} ± ${fmtNum(summary.ret_std, 2)}</strong></span>
+          <span>King-Lift Ø: <strong class="mono" style="color:var(--text)">${fmtNum(summary.king_lift_mm, 1)} mm</strong></span>
+          <span>Instabil: <strong class="mono" style="color:var(--text)">${summary.unstable ?? 0}</strong></span>
+        </div>`
+      : "";
+
+    body.innerHTML = `
+      ${chips ? `<div class="arg-chips">${chips}</div>` : ""}
+      ${summaryBar}
+      <div class="inspector-grid">
+        <div>
+          <h4 class="sub-h"><span>Fehler-Ursachen</span><span class="mono">${totalEps} Episoden</span></h4>
+          ${failHtml}
+        </div>
+        <div>
+          <h4 class="sub-h"><span>Eval-Episoden-Raster</span><span style="font-weight:500;text-transform:none">Hover für Details</span></h4>
+          ${epHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  // ── Slurm Queue ────────────────────────────────────────────────────────
+  function renderSlurm() {
+    const snap = state.snapshot;
+    const jobs = snap?.jobs || [];
+    $("slurmCountBadge").textContent = jobs.length;
+    $("slurmMeta").textContent = snap?.has_slurm ? (snap.host || "Slurm") : "Nicht auf Slurm";
+    const body = $("slurmBody");
+
+    if (!snap?.has_slurm) {
+      body.innerHTML = `<div class="empty">Lokalmodus ohne <span class="mono">squeue</span>. Klicke oben auf <strong>Cluster (SSH)</strong>, um laufende SZTU-GPU-Jobs live zu sehen.</div>`;
+      return;
+    }
+    if (!jobs.length) {
+      body.innerHTML = `<div class="empty">Aktuell keine aktiven oder wartenden Slurm-Jobs in <span class="mono">squeue</span>.</div>`;
+      return;
+    }
+    body.innerHTML = `
+      <table>
+        <thead>
+          <tr><th>Job ID</th><th>Name</th><th>Status</th><th>Zeit / Limit</th><th>Node / Grund</th></tr>
+        </thead>
+        <tbody>
+          ${jobs.map((j) => {
+            const st = j.state.toUpperCase();
+            const cls = st === "RUNNING" ? "badge-ok" : (st === "PENDING" ? "badge-warn" : "badge-dim");
+            return `
+              <tr>
+                <td class="mono">${esc(j.id)}</td>
+                <td><strong>${esc(j.name)}</strong></td>
+                <td><span class="badge ${cls}">${esc(st)}</span></td>
+                <td class="mono">${esc(j.elapsed)} <span style="color:var(--text-dim)">/ ${esc(j.limit)}</span></td>
+                <td class="mono" style="color:var(--text-muted)">${esc(j.reason)}</td>
+              </tr>`;
+          }).join("")}
+        </tbody>
+      </table>`;
+  }
+
+  // ── Live Log Viewer ────────────────────────────────────────────────────
+  function syncLogSelector() {
+    const logs = state.snapshot?.logs || [];
+    const sel = $("logSelect");
+    if (!logs.length) {
+      sel.innerHTML = `<option value="">Keine Log-Dateien</option>`;
+      $("logTerminal").textContent = "Keine .log-Dateien gefunden.";
+      return;
+    }
+    if (!state.selectedLog || !logs.some((l) => l.name === state.selectedLog)) {
+      const preferred = logs.find((l) => l.name.startsWith("qk_")) || logs[0];
+      state.selectedLog = preferred.name;
+    }
+    sel.innerHTML = logs.map((l) =>
+      `<option value="${esc(l.name)}" ${l.name === state.selectedLog ? "selected" : ""}>${esc(l.name)} (${fmtBytes(l.size)})</option>`
+    ).join("");
+    fetchLogTail();
+  }
+
+  async function fetchLogTail() {
+    if (!state.selectedLog) return;
+    const term = $("logTerminal");
+    try {
+      const res = await fetch(`/api/log?${apiParams({ name: state.selectedLog, lines: "300", filter: state.logFilter })}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      state.logLinesRaw = data.lines || [];
+      renderLogLines();
+    } catch (err) {
+      term.textContent = `Fehler beim Lesen des Logs: ${err.message}`;
+    }
+  }
+
+  function renderLogLines() {
+    const term = $("logTerminal");
+    const q = ($("logSearch").value || "").trim().toLowerCase();
+    const lines = q ? state.logLinesRaw.filter((l) => l.toLowerCase().includes(q)) : state.logLinesRaw;
+    if (!lines.length) {
+      term.innerHTML = `<div style="color:var(--text-dim)">(Keine passenden Zeilen)</div>`;
+      return;
+    }
+    term.innerHTML = lines.map((ln) => {
+      let cls = "log-line";
+      if (/eval success|Vision-BC seed|done in|best checkpoint/i.test(ln)) cls += " eval";
+      else if (/error|traceback|dropped|unstable|oom|killed/i.test(ln)) cls += " err";
+      else if (ln.startsWith("==") || ln.includes("Queens Kiss")) cls += " head";
+      return `<div class="${cls}">${esc(ln)}</div>`;
+    }).join("");
+    if ($("logAutoScroll").checked) {
+      term.scrollTop = term.scrollHeight;
+    }
+  }
+
+  // ── Media Gallery ──────────────────────────────────────────────────────
+  function renderMedia() {
+    const items = state.snapshot?.media || [];
+    $("mediaCountBadge").textContent = items.length;
+    const grid = $("mediaGrid");
+    if (!items.length) {
+      grid.innerHTML = `<div class="empty">Noch keine Rollout-GIFs oder Plots vorhanden.</div>`;
+      return;
+    }
+    grid.innerHTML = items.map((m) => {
+      const url = `/api/media?${apiParams({ path: m.path })}`;
+      return `
+        <div class="media-card" data-url="${esc(url)}" data-name="${esc(m.name)}">
+          <div class="media-thumb"><img src="${esc(url)}" alt="${esc(m.name)}" loading="lazy" /></div>
+          <div class="media-meta">
+            <span class="media-name" title="${esc(m.name)}">${esc(m.name)}</span>
+            <span class="badge ${m.kind === "gif" ? "badge-residual" : "badge-info"} mono">${m.kind.toUpperCase()} · ${fmtBytes(m.size)}</span>
+          </div>
+        </div>`;
+    }).join("");
+  }
+
+  function renderAll() {
+    renderKPIs();
+    renderChart();
+    renderLegend();
+    renderRunsTable();
+    renderSlurm();
+    renderMedia();
+  }
+
+  // ── Auto-Refresh Timer ─────────────────────────────────────────────────
+  function scheduleRefresh() {
+    if (state.timer) clearInterval(state.timer);
+    state.timer = null;
+    if (state.refreshSec > 0) {
+      state.timer = setInterval(fetchSnapshot, state.refreshSec * 1000);
+    }
+  }
+
+  // ── Event Wiring ───────────────────────────────────────────────────────
+  function syncSourceUI() {
+    $("srcLocalBtn").classList.toggle("active", state.source === "local");
+    $("srcSshBtn").classList.toggle("active", state.source === "ssh");
+    $("sshInputWrap").classList.toggle("visible", state.source === "ssh");
+    $("sshHostInput").value = state.sshHost;
+  }
+
+  $("srcLocalBtn").addEventListener("click", () => { state.source = "local"; syncSourceUI(); fetchSnapshot(); });
+  $("srcSshBtn").addEventListener("click", () => { state.source = "ssh"; syncSourceUI(); fetchSnapshot(); });
+  $("errorFallbackBtn").addEventListener("click", () => { state.source = "local"; syncSourceUI(); fetchSnapshot(); });
+  $("sshHostInput").addEventListener("change", (e) => { state.sshHost = e.target.value.trim() || "sztu-gpu"; fetchSnapshot(); });
+  $("refreshSelect").addEventListener("change", (e) => { state.refreshSec = Number(e.target.value); scheduleRefresh(); });
+  $("refreshBtn").addEventListener("click", fetchSnapshot);
+
+  $("themeBtn").addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    $("themeBtn").textContent = next === "dark" ? "☾" : "☀";
+    renderAll();
+  });
+
+  $("metricTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tab-btn");
+    if (!btn) return;
+    state.metric = btn.dataset.metric;
+    document.querySelectorAll("#metricTabs .tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    renderChart();
+  });
+
+  document.querySelectorAll(".filter-pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      const m = pill.dataset.method;
+      state.methods[m] = !state.methods[m];
+      pill.classList.toggle("on", state.methods[m]);
+      renderChart();
+      renderLegend();
+    });
+  });
+
+  $("chartModeSeg").addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    state.chartMode = btn.dataset.mode;
+    document.querySelectorAll("#chartModeSeg button").forEach((b) => b.classList.toggle("active", b === btn));
+    renderChart();
+  });
+
+  $("smoothSlider").addEventListener("input", (e) => {
+    state.smooth = Number(e.target.value);
+    $("smoothVal").textContent = state.smooth.toFixed(2);
+    renderChart();
+  });
+
+  $("peakToggleBtn").addEventListener("click", () => {
+    state.showPeaks = !state.showPeaks;
+    $("peakToggleBtn").textContent = `◆ Peaks: ${state.showPeaks ? "An" : "Aus"}`;
+    renderChart();
+  });
+
+  $("chartLegend").addEventListener("click", (e) => {
+    const item = e.target.closest(".legend-item");
+    if (!item) return;
+    const id = item.dataset.run;
+    if (state.hiddenRuns.has(id)) state.hiddenRuns.delete(id);
+    else state.hiddenRuns.add(id);
+    renderChart();
+    renderLegend();
+  });
+
+  $("runsTableBody").addEventListener("click", (e) => {
+    const tr = e.target.closest("tr[data-run]");
+    if (!tr) return;
+    state.selectedRunId = tr.dataset.run;
+    state.selectedCkpt = null;
+    renderRunsTable();
+    renderChart();
+    renderLegend();
+    fetchEvalDetail();
+  });
+
+  $("ckptSelect").addEventListener("change", (e) => {
+    state.selectedCkpt = e.target.value;
+    fetchEvalDetail();
+  });
+
+  $("logSelect").addEventListener("change", (e) => {
+    state.selectedLog = e.target.value;
+    fetchLogTail();
+  });
+  $("logRefreshBtn").addEventListener("click", fetchLogTail);
+  $("logSearch").addEventListener("input", renderLogLines);
+  $("logFilterSeg").addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    state.logFilter = btn.dataset.filter;
+    document.querySelectorAll("#logFilterSeg button").forEach((b) => b.classList.toggle("active", b === btn));
+    fetchLogTail();
+  });
+
+  $("mediaGrid").addEventListener("click", (e) => {
+    const card = e.target.closest(".media-card");
+    if (!card) return;
+    $("modalTitle").textContent = card.dataset.name;
+    $("modalImg").src = card.dataset.url;
+    $("mediaModal").classList.add("open");
+  });
+  $("modalCloseBtn").addEventListener("click", () => $("mediaModal").classList.remove("open"));
+  $("mediaModal").addEventListener("click", (e) => { if (e.target === $("mediaModal")) $("mediaModal").classList.remove("open"); });
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape") $("mediaModal").classList.remove("open"); });
+
+  $("mainChart").addEventListener("mousemove", handleChartHover);
+  $("mainChart").addEventListener("mouseleave", () => {
+    state.hoverX = null;
+    $("chartTooltip").style.display = "none";
+    renderChart();
+  });
+  window.addEventListener("resize", () => { if (state.snapshot) renderChart(); });
+
+  // ── Boot ───────────────────────────────────────────────────────────────
+  syncSourceUI();
+  fetchSnapshot();
+  scheduleRefresh();
+})();
+</script>
+</body>
+</html>
