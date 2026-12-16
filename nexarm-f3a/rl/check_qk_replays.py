@@ -272,6 +272,65 @@ def watch_live(demos: list[dict], drive: str, episodes: list[int], speed: float)
     env.close()
 
 
+def watch_expert(episodes: list[int] | None, speed: float) -> None:
+    """Open the interactive 3D MuJoCo viewer and run Phase-1 tracks + Phase-2 closed-loop IK expert."""
+    from mujoco import viewer
+    from qk_expert import QKScriptedExpert, QKTracks
+
+    tracks = QKTracks()
+    env = QueensKissEnv(task_file=QK_TASK_FILE, randomize=False, render_images=False)
+    expert = QKScriptedExpert(env, tracks=tracks)
+    m, d = env.robot.model, env.robot.data
+    step_dt = (FRAMES_PER_STEP / 30.0) / max(speed, 0.1)
+
+    if episodes:
+        ep_to_ti = {ep: ti for ti, ep in enumerate(tracks.episodes)}
+        selected = [(ep, ep_to_ti[ep]) for ep in episodes if ep in ep_to_ti]
+        if not selected:
+            print(f"Keine der Episoden {episodes} in qk_tracks.npz ({tracks.episodes}).", flush=True)
+            env.close()
+            return
+    else:
+        selected = [(ep, ti) for ti, ep in enumerate(tracks.episodes)]
+
+    print(
+        f"Live V3 Closed-Loop Expert Viewer gestartet ({len(selected)} Bahnen, {speed:.1f}x Tempo). "
+        "Fenster schliessen zum Beenden.",
+        flush=True,
+    )
+    with viewer.launch_passive(m, d) as handle:
+        handle.cam.lookat[:] = [-0.08, -0.26, 0.05]
+        handle.cam.distance = 0.72
+        handle.cam.azimuth = 125.0
+        handle.cam.elevation = -34.0
+
+        for ep_idx, ti in selected:
+            if not handle.is_running():
+                break
+            env.reset(start_state=tracks.tracks[ti][0], queen_offset=(0.0, 0.0), king_offset=(0.0, 0.0))
+            expert.reset(track=ti)
+            handle.sync()
+            done = False
+            while not done and handle.is_running():
+                t_start = time.perf_counter()
+                act = expert.action(noise_scale=0.0)
+                _, _, done, _ = env.step(act)
+                handle.sync()
+                rem = step_dt - (time.perf_counter() - t_start)
+                if rem > 0:
+                    time.sleep(rem)
+            res = env.checker.result()
+            status = "FULL PASS" if res["passed"] else ("PHASE-1 OK" if res["phase1_passed"] else "FAIL")
+            extra = f" | abort: {expert.abort_reason}" if expert.abort_reason else ""
+            print(
+                f"  Ep {ep_idx:02d}: {status:10s} | Queen->e5 err {res['queen_e5_error_mm']:4.1f} mm | "
+                f"King final {res['king_final_mm']} mm | failed: {res['failed_checks'] or '-'}{extra}",
+                flush=True,
+            )
+            time.sleep(0.4)
+    env.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=DEFAULT_QK_SOURCE)
@@ -279,9 +338,15 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--episodes", type=int, nargs="+", help="Specific episodes to check/watch")
     parser.add_argument("--view", action="store_true", help="Open interactive 3D MuJoCo viewer to watch live")
+    parser.add_argument("--expert", action="store_true", help="With --view: use Phase-2 closed-loop IK expert instead of blind open-loop")
+    parser.add_argument("--open-loop", action="store_true", help="With --view: force blind open-loop replay (overrides --expert)")
     parser.add_argument("--speed", type=float, default=1.5, help="Playback speed multiplier for --view")
     parser.add_argument("--skip-camera-sheet", action="store_true")
     args = parser.parse_args()
+
+    if args.view and args.expert and not args.open_loop:
+        watch_expert(args.episodes, args.speed)
+        return
 
     t0 = time.time()
     demos = load_raw_episodes(args.source)

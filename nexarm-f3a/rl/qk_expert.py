@@ -70,11 +70,12 @@ class QKTracks:
 class Waypoint:
     q: np.ndarray            # 5 arm joints, robot degrees
     grip: float              # gripper command 0..100
-    xyz: np.ndarray | None   # pinch target for the arrival test (None: wait `steps`)
+    xyz: np.ndarray | None   # pinch target for the arrival test (None: wait `steps` or `q_tol`)
     tol: float = 0.008
-    steps: int = 25          # step budget (or the fixed wait when xyz is None)
+    steps: int = 25          # step budget (or the fixed wait when xyz and q_tol are None)
     speed: float = 0.5       # max |action| on the arm joints
     name: str = ""
+    q_tol: float | None = None  # optional joint-space arrival tolerance in degrees
 
 
 class QKScriptedExpert:
@@ -86,8 +87,15 @@ class QKScriptedExpert:
     # +16 mm put the jaws 6 mm above it, they squeezed the King down and rode up over it (22 tracks with
     # DR + noise 0.05, 2026-12-16: +16 mm 8/22, +13 mm 15/22, +11 mm 14/22 full successes).
     Z_STAIRS = (0.065, 0.026, 0.013)
-    CARRY_Z = 0.180
-    CARRY_POINTS = 4          # Cartesian via points between the lift and the box (no joint-space sweep)
+    CARRY_Z = 0.210
+    # Dynamic ballistic toss matching the real recordings (wind-up high above board -> smooth whip
+    # toward the red box -> intentional mid-swing jaw release while firmly held, ~8 cm short of the
+    # box at ~29 cm height so the King flies in a clean parabolic arc into [-294, -365] mm even
+    # under low-friction / high-mass Domain Randomization).
+    TOSS_WINDUP = np.array([30.0, -4.0, -2.0, 34.0, 10.0], dtype=float)
+    TOSS_FOLLOW = np.array([39.5, -34.0, 52.0, 32.0, 15.0], dtype=float)
+    TOSS_SWING_STEPS = 1      # 2 acceleration steps (wp_t = 1, 2) before mid-swing jaw release
+    TOSS_SPEED = 0.58
     TABLE_Z = 0.0             # table top; a King that rolled off the board lies 22 mm lower
     MAX_REACH_M = 0.47
     MAX_REPLANS = 2
@@ -166,7 +174,7 @@ class QKScriptedExpert:
         p = self._pinch()
         seed = env.cmd[:5].copy()
         target = p + np.array([0.0, 0.0, self.LIFT_M])
-        q, _ = self._ik(target, seed, down=0.15)
+        q, _ = self._ik(target, seed, down=0.35)
         self.plan = [Waypoint(q, GRIP_OPEN, target, tol=0.012, steps=12, speed=0.4, name="lift")]
         self.wp_t = 0
 
@@ -207,22 +215,16 @@ class QKScriptedExpert:
         plan.append(Waypoint(q_grasp, GRIP_CLOSED, None, steps=7, speed=0.2, name="close"))
         lift = np.array([point[0], point[1], self.CARRY_Z])
         q, _ = self._ik(lift, q_grasp, jaw=jaw, down=0.2)
-        plan.append(Waypoint(q, GRIP_CLOSED, lift, tol=0.02, steps=20, speed=0.25, name="lift_king"))
-        # Straight Cartesian carry at CARRY_Z: joint-space interpolation swung the arm out over the table
-        # edge (elbow at its limit) and shook the King loose (track 7, 2026-12-16).
-        for k in range(1, self.CARRY_POINTS + 1):
-            f = k / (self.CARRY_POINTS + 1)
-            via = lift + f * (BOX_DROP_XYZ - lift)
-            via[2] = self.CARRY_Z
-            q, _ = self._ik(via, q, down=0.1)
-            plan.append(Waypoint(q, GRIP_CLOSED, via, tol=0.025, steps=8, speed=0.25, name="carry"))
-        q_box, _ = self._ik(BOX_DROP_XYZ, q, down=0.0)
-        plan.append(Waypoint(q_box, GRIP_CLOSED, BOX_DROP_XYZ, tol=0.015, steps=15, speed=0.2, name="carry"))
-        plan.append(Waypoint(q_box, GRIP_OPEN, None, steps=6, speed=0.2, name="open"))
-        retreat = BOX_DROP_XYZ + np.array([0.06, 0.06, 0.04])
-        q_r, _ = self._ik(retreat, q_box, down=0.0)
-        plan.append(Waypoint(q_r, GRIP_OPEN, retreat, tol=0.02, steps=15, speed=0.25, name="retreat"))
-        plan.append(Waypoint(q_r, GRIP_OPEN, None, steps=10_000, speed=0.25, name="hold"))
+        plan.append(Waypoint(q, GRIP_CLOSED, lift, tol=0.02, steps=22, speed=0.28, name="lift_king"))
+        # Dynamic ballistic toss into the red collection box (matching real Queens Kiss demos):
+        # smoothly wind up high above the board preserving wrist_roll so the King doesn't slip,
+        # accelerate toward the box, and open the jaws mid-swing for a clean parabolic arc.
+        q_windup = np.clip(np.r_[self.TOSS_WINDUP[:4], q[4]], env.low[:5], env.high[:5])
+        q_follow = np.clip(np.r_[self.TOSS_FOLLOW[:4], q[4]], env.low[:5], env.high[:5])
+        plan.append(Waypoint(q_windup, GRIP_CLOSED, None, steps=18, speed=0.40, name="windup", q_tol=2.0))
+        plan.append(Waypoint(q_follow, GRIP_CLOSED, None, steps=self.TOSS_SWING_STEPS, speed=self.TOSS_SPEED, name="swing"))
+        plan.append(Waypoint(q_follow, GRIP_OPEN, None, steps=6, speed=self.TOSS_SPEED, name="release"))
+        plan.append(Waypoint(q_follow, GRIP_OPEN, None, steps=10_000, speed=0.3, name="hold"))
         self.plan, self.wp_t = plan, 0
         self._planned_king_xy = point[:2].copy()
         return True
@@ -269,6 +271,9 @@ class QKScriptedExpert:
         self.wp_t += 1
         reached = self.wp_t > wp.steps
         if wp.xyz is not None and np.linalg.norm(self._pinch() - wp.xyz) < wp.tol \
+                and abs(self.env.cmd[5] - wp.grip) < 1.0:
+            reached = True
+        elif wp.q_tol is not None and float(np.max(np.abs(self.env.cmd[:5] - wp.q))) < wp.q_tol \
                 and abs(self.env.cmd[5] - wp.grip) < 1.0:
             reached = True
         if reached and len(self.plan) > 1:

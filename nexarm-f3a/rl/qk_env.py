@@ -56,15 +56,15 @@ DEFAULT_QK_DR = {
     "joint_noise_deg": 0.3,
     "start_noise_deg": 1.5,
     "brightness_jitter": 0.06,
-    "king_roll_damping": (1.5e-6, 4.5e-6),   # log-uniform, see KING_ROLL_DAMPING
+    "king_roll_damping": (3.0e-6, 8.0e-6),   # log-uniform, see KING_ROLL_DAMPING
 }
 
 
 # Rolling damping on the rotational DOFs of chess piece freejoints (N*m*s/rad).
 # Measured 2026-12-16 on Queens Kiss V3 with smooth board friction (0.4), properly compiled
-# tall-royal inertia, solid workcell walls, and pan_xy_mm=[-6, 0]: toppled King rolls
-# p25/med/p75 = 60/94/138 mm (matching real demos 56/106/121 mm, 11/14 toward -X) and settles cleanly.
-KING_ROLL_DAMPING = 2.5e-6
+# tall-royal inertia, solid workcell walls, and pan_xy_mm=[-6, 0]: toppled King rolls realistically
+# on the board (max 139 mm vs real 143 mm, 17/20 toward -X, 0 off-board).
+KING_ROLL_DAMPING = 5.0e-6
 
 
 def _king_rot_dofs(model: mujoco.MjModel) -> np.ndarray:
@@ -522,6 +522,7 @@ class QueensKissEnv:
         m.body_inertia[:] = self._inertia0
         m.dof_damping[self._king_rot] = KING_ROLL_DAMPING
         mujoco.mj_setConst(m, d)
+        mujoco.mj_resetData(m, d)
         d.qpos[:], d.qvel[:], d.act[:], d.ctrl[:] = (a.copy() for a in self._snapshot)
         d.time = 0.0
 

@@ -272,8 +272,11 @@ def add_panels(spec, panels):
     half_z = mm(panels, "height_mm", positive=True) / 2
     half_t = mm(panels, "thickness_mm", positive=True) / 2
     spec.add_material(name="panel_white", rgba=[0.92, 0.91, 0.90, 1], specular=0.04)
-    # Solid foam workcell panels so rolled pieces bounce/stop at the walls instead of passing through.
+    # Solid foam workcell panels for chess pieces (contype=4, conaffinity=2 collides with piece
+    # bit 2 while avoiding false snags of the oversized arm/camera-mount collision boxes on rank 7-8).
     panel_contact = {
+        "contype": 4,
+        "conaffinity": 2,
         "solref": [0.004, 1.0],
         "solimp": [0.95, 0.99, 0.001, 0.5, 2.0],
         "friction": [0.5, 0.005, 0.0001],
@@ -283,12 +286,12 @@ def add_panels(spec, panels):
         ("left", left + half_t, (back + front) / 2, half_t, (front - back) / 2),
         ("right", right - half_t, (back + front) / 2, half_t, (front - back) / 2),
     ):
-        add_box(
-            spec.worldbody,
-            f"panel_{name}",
-            (x, y, half_z),
-            (sx, sy, half_z),
-            "panel_white",
+        spec.worldbody.add_geom(
+            name=f"panel_{name}",
+            type=mujoco.mjtGeom.mjGEOM_BOX,
+            pos=[x, y, half_z],
+            size=[sx, sy, half_z],
+            material="panel_white",
             **panel_contact,
         )
 
@@ -396,12 +399,12 @@ def build(scene=DEFAULT_SCENE, camera_config=None, piece_layout=None):
     appearance["active_profile"] = "v3"
     model = spec.compile()
     # Gentle rotational damping on all chess piece freejoints so toppled pieces roll realistically
-    # in a curved arc (~60..140 mm, matching real demos 56..142 mm) and settle cleanly.
+    # on the board (max ~139 mm matching real 143 mm, 17/20 toward -X, 0 off-board).
     for i in range(model.nbody):
         bname = model.body(i).name or ""
         if bname.startswith(("w_", "b_")) and model.body_jntnum[i] > 0:
             dof = int(model.jnt_dofadr[model.body_jntadr[i]])
-            model.dof_damping[dof + 3 : dof + 6] = 2.5e-6
+            model.dof_damping[dof + 3 : dof + 6] = 5.0e-6
     return model, appearance
 
 
