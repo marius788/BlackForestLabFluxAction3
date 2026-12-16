@@ -718,6 +718,7 @@
   .log-line { padding: 1px 4px; border-radius: 3px; }
   .log-line.eval { background: rgba(52, 211, 153, 0.10); color: #86efac; }
   .log-line.err { background: rgba(251, 113, 133, 0.14); color: #fda4af; }
+  .log-line.warn { background: rgba(251, 191, 36, 0.12); color: #fcd34d; }
   .log-line.head { color: #7dd3fc; }
 
   /* ── Media Gallery ────────────────────────────────────────────────────── */
@@ -2070,7 +2071,9 @@
     term.innerHTML = lines.map((ln) => {
       let cls = "log-line";
       if (/eval success|Vision-BC seed|done in|best checkpoint/i.test(ln)) cls += " eval";
-      else if (/error|traceback|dropped|unstable|oom|killed/i.test(ln)) cls += " err";
+      // red only for real failures; "0 unstable dropped" / "dropped 0" are normal progress lines
+      else if (/error|traceback|exception|\boom\b|out of memory|killed|cancelled|\bfail(ed|ure)?\b/i.test(ln)) cls += " err";
+      else if (/dropped unstable|\b[1-9]\d* unstable|dropped [1-9]|warn/i.test(ln)) cls += " warn";
       else if (ln.startsWith("==") || ln.includes("Queens Kiss")) cls += " head";
       return `<div class="${cls}">${esc(ln)}</div>`;
     }).join("");

@@ -160,3 +160,22 @@ def test_http_api_roundtrip(tmp_path: Path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_problem_filter_ignores_zero_counts():
+    normal = [
+        "  120 episodes, 75 successful (62%), 0 unstable dropped, 1.1 min",
+        "step   5000/300000 | eval success  40% | phase 1  70% | return 3.10 | alpha 0.010 | bc 0.96 (0.0210) | dropped 0 |  20.0 min",
+        ' "failed_checks": {',
+    ]
+    problems = [
+        "step 7200: dropped unstable episode (frame 44)",
+        "  120 episodes, 75 successful (62%), 3 unstable dropped, 1.1 min",
+        "step   5000/300000 | eval success  40% | dropped 2 |  20.0 min",
+        "Traceback (most recent call last):",
+        "torch.OutOfMemoryError: CUDA out of memory",
+        "re-eval of outputs/rl/qk_sac/seed0/policy.pt failed",
+        "slurmstepd: error: *** JOB 341 CANCELLED ***",
+    ]
+    assert not [ln for ln in normal if dash.LOG_PROBLEM_RE.search(ln)]
+    assert all(dash.LOG_PROBLEM_RE.search(ln) for ln in problems)

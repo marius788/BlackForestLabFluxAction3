@@ -42,6 +42,13 @@ WINDOWS_OPENSSH = Path(r"C:\Windows\System32\OpenSSH\ssh.exe")
 RUN_FAMILY_ORDER = {"qk_bc": 0, "qk_sac": 1, "qk_residual": 2}
 STEP_EVAL_RE = re.compile(r"^step_(\d+)_eval\.json$")
 ALLOWED_MEDIA_EXTS = {".gif", ".png", ".jpg", ".jpeg", ".webp"}
+# Log lines worth a look: real errors, non-zero unstable/dropped counts and warnings. Progress lines
+# such as "0 unstable dropped" (collect) or "| dropped 0 |" (training evals) do not match.
+LOG_PROBLEM_RE = re.compile(
+    r"error|traceback|exception|\boom\b|out of memory|killed|cancelled|\bfail(ed|ure)?\b|warn"
+    r"|dropped unstable|\b[1-9]\d* unstable|dropped [1-9]",
+    re.I,
+)
 
 
 # -------------------------------------------------------------------------------------- helpers
@@ -523,7 +530,7 @@ def read_local_log(
     if log_filter == "eval":
         filtered = [ln for ln in all_lines if ("eval success" in ln or "Vision-BC" in ln or "done in" in ln or "best checkpoint" in ln)]
     elif log_filter == "error":
-        filtered = [ln for ln in all_lines if re.search(r"error|traceback|dropped|unstable|fail|oom|killed|warn", ln, re.I)]
+        filtered = [ln for ln in all_lines if LOG_PROBLEM_RE.search(ln)]
     else:
         filtered = all_lines
 
