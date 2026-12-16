@@ -1,0 +1,43 @@
+{
+  "frame": "robot",
+  "source_dataset": "nexarm_queens_kiss_20261216_162944",
+  "quantiles": [
+    0.005,
+    0.995
+  ],
+  "joints": {
+    "shoulder_pan": [
+      -13.187,
+      36.835
+    ],
+    "shoulder_lift": [
+      -57.67,
+      66.022
+    ],
+    "elbow_flex": [
+      -86.154,
+      69.724
+    ],
+    "wrist_flex": [
+      -42.198,
+      95.033
+    ],
+    "wrist_roll": [
+      -20.659,
+      89.582
+    ],
+    "gripper": [
+      0.0,
+      100.0
+    ]
+  },
+  "start_pose": {
+    "shoulder_pan": 1.055,
+    "shoulder_lift": 38.945,
+    "elbow_flex": -86.154,
+    "wrist_flex": -20.571,
+    "wrist_roll": 6.418,
+    "gripper": 9.951
+  },
+  "note": "Queens Kiss robot-frame joint ranges (q0.5..q99.5) and median start pose for client.py & RL."
+}

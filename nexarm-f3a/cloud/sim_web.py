@@ -60,8 +60,15 @@ def xy_to_square(x: float, y: float, camera_cfg: dict | None = None) -> str:
         b = camera_cfg.get("board", {})
         cx, cy = b.get("center_xy", [0.041, -0.2415])
         sq = float(b.get("square_size", 0.0355))
-        file_idx = round(3.5 - (x - cx) / sq)
-        rank_idx = round(3.5 - (y - cy) / sq)
+        if "pitch_xy" in b:
+            pitch_x, pitch_y = b["pitch_xy"]
+            angle = np.deg2rad(b["yaw_deg"])
+            cosine, sine = np.cos(angle), np.sin(angle)
+            file_idx = round(3.5 + ((x - cx) * cosine + (y - cy) * sine) / pitch_x)
+            rank_idx = round(3.5 + (-(x - cx) * sine + (y - cy) * cosine) / pitch_y)
+        else:
+            file_idx = round(3.5 - (x - cx) / sq)
+            rank_idx = round(3.5 - (y - cy) / sq)
     else:
         file_idx = round((x + 0.0875) / 0.025)
         rank_idx = round(((y + 0.25) + 0.0875) / 0.025)
@@ -75,6 +82,10 @@ def square_to_xy(sq_name: str, camera_cfg: dict | None = None) -> tuple[float, f
     r_idx = int(sq_name[1]) - 1
     if camera_cfg and camera_cfg.get("real_board_layout"):
         b = camera_cfg.get("board", {})
+        if "pitch_xy" in b:
+            from sim import square_to_world_xyz
+
+            return square_to_world_xyz(sq_name, b)
         cx, cy = b.get("center_xy", [0.041, -0.2415])
         sq = float(b.get("square_size", 0.0355))
         return cx + (3.5 - f_idx) * sq, cy + (3.5 - r_idx) * sq, float(b.get("surface_z", 0.056))
@@ -409,7 +420,7 @@ class SimWebController:
                             jnt_id = self.robot.model.body(pname).jntadr[0]
                             qadr = self.robot.model.jnt_qposadr[jnt_id]
                             self.robot.data.qpos[qadr : qadr + 3] = [px, py, pz]
-                            self.robot.data.qpos[qadr + 3 : qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+                            self.robot.data.qpos[qadr + 3 : qadr + 7] = self.robot.model.qpos0[qadr + 3 : qadr + 7]
                         except Exception:
                             pass
                 else:
@@ -2041,7 +2052,7 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--no-browser", action="store_true", help="Do not open browser automatically")
-    parser.add_argument("--profile", choices=("v1", "v2"), default="v1",
+    parser.add_argument("--profile", choices=("v1", "v2", "v3"), default="v1",
                         help="Select the chess recording setup (default: v1)")
     parser.add_argument("--camera-config", type=Path, help="Camera and physics configuration")
     args = parser.parse_args()
@@ -2056,11 +2067,17 @@ def main():
     import uvicorn
 
     camera_config = args.camera_config
+    scene = args.sim
     if args.profile == "v2":
         from sim_camera import load_config
 
         camera_config = load_config(args.camera_config, dataset="nexarm_chess_v2_so101")
-    robot = MujocoRobot(args.sim, config_path=args.config, camera_config=camera_config)
+    elif args.profile == "v3":
+        sys.path.insert(0, str(CLOUD_DIR.parent))
+        from sim_v3.build_scene import build
+
+        scene, camera_config = build(scene, camera_config)
+    robot = MujocoRobot(scene, config_path=args.config, camera_config=camera_config)
     controller = SimWebController(robot, server_url=args.url, task=args.task)
     controller.backend = args.backend
     controller.start()

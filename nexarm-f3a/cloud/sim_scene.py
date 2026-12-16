@@ -560,9 +560,14 @@ def _align_real_chessboard(spec, board_cfg: dict, physics: dict) -> None:
         tail = []
         for _, px, py, pz in piece_bodies:
             tail.extend([px, py, pz, 1.0, 0.0, 0.0, 0.0])
-        for key in spec.keys:
-            if len(key.qpos) == 8 + 7 * len(piece_bodies):
-                key.qpos = [*[float(key.qpos[i]) for i in range(8)], *tail]
+        set_chess_keyframe_poses(spec, tail)
+
+
+def set_chess_keyframe_poses(spec, piece_qpos):
+    """Update the piece free joints while preserving the eight arm joints."""
+    for key in spec.keys:
+        if len(key.qpos) == 8 + len(piece_qpos):
+            key.qpos = [*[float(key.qpos[i]) for i in range(8)], *piece_qpos]
 
 
 # ---------------------------------------------------------------------------

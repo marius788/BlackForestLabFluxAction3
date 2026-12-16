@@ -240,6 +240,95 @@ def test_pawn_variants_preserve_endpoints_and_approach_only():
         vary_path(np.zeros_like(states), 1, 3)
 
 
+@pytest.mark.parametrize("speed", (0.9, 1.0, 1.1))
+def test_v2_replay_modes_align_state_and_command_clocks(speed):
+    from gripper_replay import MODES, prepare_replay
+    from joint_map import JointMap
+
+    mapping = JointMap.load(NEXARM_F3A / "config/so101_mapping.json")
+    states = np.zeros((101, 6))
+    states[:, 0] = np.linspace(-8, 12, len(states))
+    states[50:, 5] = 86
+    actions = states + 1
+    actions[:50, 5] = 10
+    actions[50:, 5] = 92
+    frame = pd.DataFrame({"observation.state": list(map(mapping.to_model, states)),
+                          "action": list(map(mapping.to_model, actions))})
+    paths = {mode: prepare_replay(frame, mapping, mode, speed) for mode in MODES}
+    baseline = paths["state"]
+    assert len(baseline.commands) == round(100 / speed) + 1
+    for path in paths.values():
+        np.testing.assert_array_equal(path.source_frames, baseline.source_frames)
+        np.testing.assert_array_equal(path.state, baseline.state)
+        np.testing.assert_array_equal(path.state[[0, -1]], states[[0, -1]])
+        np.testing.assert_allclose(path.action, actions[np.floor(path.source_frames).astype(int)])
+    np.testing.assert_array_equal(baseline.commands, baseline.state)
+    np.testing.assert_array_equal(paths["action"].commands, paths["calibrated"].commands)
+    np.testing.assert_array_equal(paths["hybrid"].commands[:, :5], baseline.commands[:, :5])
+    np.testing.assert_array_equal(paths["hybrid"].commands[:, 5], paths["action"].commands[:, 5])
+    np.testing.assert_array_equal(paths["hybrid"].commands, paths["hybrid-calibrated"].commands)
+
+
+def test_v2_replay_servo_calibration_is_opt_in(tmp_path):
+    from gripper_replay import MODES, camera_config
+
+    source = tmp_path / "nexarm_chess_v2_so101"
+    baseline = camera_config(source, "state")
+    for mode in MODES:
+        config = camera_config(source, mode)
+        assert config["board"] == baseline["board"]
+        assert config["scene"] == baseline["scene"]
+        assert config["wrist"] == baseline["wrist"]
+        if mode == "calibrated":
+            assert config["physics"]["servo_kv_scale"] == config["action_dynamics"]["servo_kv_scale"]
+        elif mode == "hybrid-calibrated":
+            assert config["physics"]["servo_kv_scale"] == [1] * 5 + [config["action_dynamics"]["servo_kv_scale"][-1]]
+        else:
+            assert config["physics"] == baseline["physics"]
+
+
+def test_variant_export_keeps_pre_command_state_and_applied_so101_action(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from joint_map import JointMap
+    from pawn_variants import export_candidates
+
+    mapping = JointMap.load(NEXARM_F3A / "config/so101_mapping.json")
+    args = SimpleNamespace(out=tmp_path, source=tmp_path, camera_config=DETAIL)
+    saved, events = [], []
+    pose = np.zeros(6)
+    actual = np.array([0, 0, 0, 0, 0, 88])
+
+    def set_pose(first):
+        pose[:] = first
+
+    def render(camera):
+        events.append(camera)
+        return np.full((2, 3, 3), pose[-1], dtype=np.uint8)
+
+    def send(command):
+        events.append("action")
+        pose[:] = actual
+        return dict(zip(sim_record.KEYS, pose, strict=True))
+
+    robot = SimpleNamespace(connect=lambda: None, disconnect=lambda: None, reset=lambda: None,
+                            set_initial_pose=set_pose, camera_cfg={"board": {}}, camera_latency_frames=2,
+                            render_delayed=render, send_action=send)
+    dataset = SimpleNamespace(add_frame=saved.append, save_episode=lambda: None, finalize=lambda: None)
+    (tmp_path / "sim_variants/meta").mkdir(parents=True)
+    monkeypatch.setattr(sim_record.LeRobotDataset, "create", lambda **options: dataset)
+    monkeypatch.setattr(sim_record, "measured_state", lambda *_: np.array(mapping.to_model(pose)))
+    info = dict(fps=30, robot_type="nexarm_follower", features={})
+    commands = np.repeat([[0, 0, 0, 0, 0, 95]], 2, axis=0)
+    first = np.array([0, 0, 0, 0, 0, 10])
+    export_candidates(args, info, mapping, robot, [(46, "fast", "task", commands, None)],
+                      initial_states={46: first}, provenance={"replay_mode": "calibrated"})
+    assert events == ["scene", "wrist", "action"] * 2
+    assert [row["observation.state"][-1] for row in saved] == [90, 12]
+    assert [row["action"][-1] for row in saved] == [12, 12]
+    assert [row["observation.images.scene"][0, 0, 0] for row in saved] == [10, 88]
+
+
 def test_drive50_training_split_and_replacement(monkeypatch):
     from collections import Counter
     from types import SimpleNamespace

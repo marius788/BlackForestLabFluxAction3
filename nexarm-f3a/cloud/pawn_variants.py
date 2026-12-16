@@ -34,7 +34,8 @@ def vary_path(states, speed, pan_deg):
     return path
 
 
-def export_candidates(args, info, mapping, robot, candidates, *, video_files_size_in_mb=None, resume_from=0):
+def export_candidates(args, info, mapping, robot, candidates, *, video_files_size_in_mb=None, resume_from=0,
+                      initial_states=None, provenance=None):
     """Replay screened paths, labeling actions with the targets accepted by MuJoCo."""
     target = args.out / "sim_variants"
     options = dict(
@@ -55,7 +56,8 @@ def export_candidates(args, info, mapping, robot, candidates, *, video_files_siz
     try:
         for index, (idx, variant, task, path, image) in enumerate(candidates):
             record._seed_robot_cameras(robot, seed=42, episode_index=index)
-            layout = record._apply_initial_episode_state(robot, idx, path[0], image)
+            initial_state = path[0] if initial_states is None else initial_states[idx]
+            layout = record._apply_initial_episode_state(robot, idx, initial_state, image)
             speed, pan = VARIANTS[variant]
             manifest.append(dict(episode_index=index, source_episode=idx, variant=variant,
                                  speed=speed, pan_deg=pan, frames=len(path), initial_layout=layout))
@@ -92,6 +94,8 @@ def export_candidates(args, info, mapping, robot, candidates, *, video_files_siz
                     camera_latency_frames=robot.camera_latency_frames, seed=42,
                     physics=robot.camera_cfg.get("physics"),
                     sim_camera_sha256=record.sha256_file(args.camera_config))
+    if provenance is not None:
+        metadata.update(provenance)
     record.provenance_path_for(target).write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     print(f"Saved {len(manifest)} synthetic episodes to {target.resolve()}")
 

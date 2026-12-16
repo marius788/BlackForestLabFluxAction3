@@ -15,6 +15,11 @@ Adopted from mariorch22/lerobot-nexarm (cloud/server.py, Apache-2.0).
         --rl-policy outputs/rl/sac/residual_seed0/policy.pt
     with the client: cloud/client.py --joint-limits config/joint_limits_rl.json (see rl/runtime.py)
 
+    Queens Kiss vision policy (scene + wrist images, rl/qk_train.py), laptop CPU:
+    uv run --project plugin --with mujoco --with fastapi --with uvicorn --with opencv-python-headless ^
+        python cloud/server.py --qk-policy outputs/rl/qk_sac/seed0/policy.pt
+    with the client: cloud/client.py --joint-limits config/joint_limits_qk.json (see rl/qk_runtime.py)
+
 The server only listens on 127.0.0.1:8000 and is reached through an SSH tunnel.
 It keeps no state between requests: every plan resets the policy and both processors. The one
 exception is --rl-policy, which keeps its episode state (see RLStateModel).
@@ -54,6 +59,7 @@ ENCODERS_DIR = MODELS / "flux-3-action-base"
 WARMUP_TASK = "move the white pawn two squares forward"
 WARMUP_STATE = [-3.9, 21.6, -12.0, 61.7, -2.7, 36.4]  # a pose inside the chess training range
 RL_WARMUP_TASK = "move the white pawn from e2 to e4"  # the rl/ policies only know these pawn tasks
+QK_WARMUP_TASK = "Queens Kiss"
 RL_DIR = Path(__file__).resolve().parents[1] / "rl"
 
 
@@ -194,6 +200,47 @@ class RLStateModel:
             self.task = request.task
             print(f"rl episode: {self.runner.move}, start {[round(v, 1) for v in state]}", flush=True)
         return self.runner.step(state)
+
+
+def decode_image_uint8(encoded: str) -> np.ndarray:
+    """base64 JPEG -> uint8 HWC RGB (for the 84x84 vision policies of rl/qk_*)."""
+    return np.asarray(Image.open(io.BytesIO(base64.b64decode(encoded))).convert("RGB"), dtype=np.uint8)
+
+
+class QKVisionModel:
+    """Queens Kiss vision policy from nexarm-f3a/rl/qk_train.py (Vision-BC, Vision-SAC or residual), CPU.
+
+    Reads the newest frame only: scene + wrist image (resize_real_frame_84 -> (6, 84, 84) uint8) and the
+    measured joints. Keeps episode state between requests like RLStateModel: a request with a single
+    frame (the client's first plan) or with a new task starts a new episode. Every plan is one 10 Hz
+    policy step as three 30 Hz commands; after the 273-step episode the plan holds the last command.
+    """
+
+    n_obs_steps = 1
+    n_action_steps = 3
+
+    def __init__(self, policy_path: Path):
+        if str(RL_DIR) not in sys.path:
+            sys.path.insert(0, str(RL_DIR))
+        from qk_runtime import QKVisionPolicyRunner  # torch, cv2 and rl/ code only for this model
+
+        self.runner = QKVisionPolicyRunner(policy_path)
+        self.name = f"qk {self.runner.kind} policy {Path(policy_path).resolve().parent.name}/{Path(policy_path).name} (cpu)"
+        self.task: str | None = None
+
+    def predict(self, request: PredictRequest) -> list[list[float]]:
+        frame = request.frames[-1]
+        if len(request.frames) == 1 or request.task != self.task:
+            self.runner.reset(frame.state)
+            self.task = request.task
+            track = f", base track {self.runner.ctrl.track}" if self.runner.ctrl is not None else ""
+            print(f"qk episode: start {[round(v, 1) for v in frame.state]}{track}", flush=True)
+        try:
+            return self.runner.step(
+                frame.state, decode_image_uint8(frame.image_scene), decode_image_uint8(frame.image_wrist)
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
 
 BASE_FRAME_HELP = (
@@ -353,6 +400,11 @@ def main():
         type=Path,
         help="state-based policy from rl/ (.pt; BC, SAC or residual SAC), robot frame, CPU, no images",
     )
+    parser.add_argument(
+        "--qk-policy",
+        type=Path,
+        help="Queens Kiss vision policy from rl/qk_train.py (.pt), robot frame, CPU, scene + wrist images",
+    )
     parser.add_argument("--text-encoder-on-cpu", action="store_true")
     parser.add_argument(
         "--compile",
@@ -385,17 +437,21 @@ def main():
         parser.error("--compile cannot be combined with --text-encoder-on-cpu")
     if args.warmup_runs < 0:
         parser.error("--warmup-runs must be >= 0")
-    if args.rl_policy is not None:
+    if args.rl_policy is not None and args.qk_policy is not None:
+        parser.error("--rl-policy and --qk-policy are mutually exclusive")
+    for flag, path in (("--rl-policy", args.rl_policy), ("--qk-policy", args.qk_policy)):
+        if path is None:
+            continue
         if args.mock or args.mock_sweep or args.adapter or args.joint_map or args.compile:
-            parser.error("--rl-policy cannot be combined with --mock, --mock-sweep, --adapter, --joint-map or --compile")
-        if not args.rl_policy.is_file():
-            parser.error(f"--rl-policy: {args.rl_policy} not found")
+            parser.error(f"{flag} cannot be combined with --mock, --mock-sweep, --adapter, --joint-map or --compile")
+        if not path.is_file():
+            parser.error(f"{flag}: {path} not found")
         if args.warmup_task == WARMUP_TASK:
-            args.warmup_task = RL_WARMUP_TASK
+            args.warmup_task = RL_WARMUP_TASK if flag == "--rl-policy" else QK_WARMUP_TASK
     # Decided before the 80 s model load, so a wrong or unknown frame stops the start right away.
     mock = args.mock or args.mock_sweep
     try:
-        if args.rl_policy is not None:  # trained in the robot frame: nothing to convert
+        if args.rl_policy is not None or args.qk_policy is not None:  # trained in the robot frame
             joint_map, frame_note = None, "robot frame (rl policy, trained in the robot frame)"
         else:
             if not mock and args.adapter is None and args.joint_map is None and not args.no_joint_map:
@@ -411,6 +467,8 @@ def main():
     def base_model():
         if args.rl_policy is not None:
             return RLStateModel(args.rl_policy)
+        if args.qk_policy is not None:
+            return QKVisionModel(args.qk_policy)
         if args.mock_sweep:
             return SweepModel()
         if args.mock:

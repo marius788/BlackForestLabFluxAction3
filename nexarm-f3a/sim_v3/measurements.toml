@@ -1,0 +1,53 @@
+# Origin on the table under the first joint. From behind the arm, +X is left,
+# -Y points towards the black pieces, +Z is up. All lengths are in mm.
+status = "measured"
+
+[table]
+# Left edge at X = 300 + 168/2, front edge at Y = 120/2. Table size estimated.
+center_xy_mm = [9, -190]
+size_xy_mm = [750, 500]
+thickness_mm = 30
+
+[arm]
+# Pan axis sits ~6 mm toward the -X side of the 168 mm mounting plate (verified on El (1).pdf and 50 Queens Kiss grasps).
+pan_xy_mm = [-6, 0]
+plate_center_xy_mm = [0, 0]
+plate_size_xy_mm = [168, 120]
+# V2 mounting plate thickness.
+base_bottom_z_mm = 8
+yaw_deg = 0
+
+[board]
+# X = (65 - 55)/2, Y = -(120/2 + 52 + 288/2).
+center_xy_mm = [5, -256]
+# Contact surface above the table.
+surface_z_mm = 22
+playing_size_mm = [288, 288]
+frame_mm = [15, 15, 15, 15]
+thickness_mm = 22
+yaw_deg = 180
+
+[box]
+# X = 5 - 318/2 - 95 - 90/2, Y = 60 - 355 - 140/2.
+center_xy_mm = [-294, -365]
+bottom_z_mm = 0
+outer_size_mm = [90, 140, 75]
+# Estimated front lip height and material thicknesses.
+front_height_mm = 35
+wall_thickness_mm = 3
+floor_thickness_mm = 4
+yaw_deg = 0
+
+[panels]
+# Approximate measured height, footprint and thickness estimated from the photo.
+inside_x_mm = [-350, 335]
+back_y_mm = -440
+front_y_mm = -80
+height_mm = 495
+thickness_mm = 5
+
+[scene_camera]
+# Measured 2026-12-16 (39 cm height, right gooseneck mount overlooking board + red box)
+# and PnP-refined against nexarm_queens_kiss_20261216_162944 Ep 0 (7.6 px @ 640x480 = 1.0 px @ 84x84).
+pos_mm = [-227.4, -107.12, 393.35]
+xyaxes = [-0.788668, -0.613712, 0.036882, 0.436091, -0.516109, 0.737195]

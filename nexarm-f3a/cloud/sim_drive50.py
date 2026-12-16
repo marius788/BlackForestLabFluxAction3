@@ -15,14 +15,17 @@ from itertools import zip_longest
 from pathlib import Path
 
 import av
+import mujoco
 import numpy as np
+import pandas as pd
 import pyarrow.parquet as pq
 
 import sim_record as record
 from lerobot.datasets.video_utils import StreamingVideoEncoder
 from check_pawn_replays import screen_move
+from gripper_replay import MODES, TRAIN_EPISODES, camera_config, prepare_replay
 from pawn_variants import VARIANTS, export_candidates, vary_path
-from sim import DEFAULT_CAMERA_LATENCY_FRAMES, MujocoRobot
+from sim import DEFAULT_CALIBRATION, DEFAULT_CAMERA_LATENCY_FRAMES, MJCF_DIR, MujocoRobot
 
 # V2 training split, excluding the five baseline contacts from the housing check.
 SOURCES = (
@@ -38,27 +41,43 @@ def schedule():
     return [(idx, "slow" if n % 2 else "fast") for n, idx in enumerate(order)]
 
 
-def candidate(source, info, row, tasks, mapping, idx, variant):
+def candidate(source, info, row, tasks, mapping, idx, variant, *, drive="state", initial_states=None):
     frame = record.load_episode_dataframe(source, row, info)
     task_id, = frame.task_index.unique()
+    if drive != "state":
+        speed, _ = VARIANTS[variant]
+        replay = prepare_replay(frame, mapping, drive, speed)
+        initial_states[idx] = replay.state[0].copy()
+        return idx, variant, tasks[task_id], replay.commands, None
     states = record.robot_values(np.stack(frame["observation.state"]), mapping)
     return idx, variant, tasks[task_id], vary_path(states, *VARIANTS[variant]), None
 
 
-def screen(args, info, episodes, tasks, mapping, robot, report):
+def screen(args, info, episodes, tasks, mapping, robot, report, *, drive="state", initial_states=None):
     candidates = []
     counts = Counter()
     writer = None
     indexed = episodes.set_index("episode_index", drop=False)
-    for idx, variant in schedule():
-        if counts[variant] >= QUOTA[variant]:
+    order = schedule()
+    if drive != "state":
+        # Try the other speed and the remaining training sources if screening
+        # rejects moves. Each source can contribute at most one accepted variant.
+        first = dict(order)
+        order += [(idx, v) for idx in TRAIN_EPISODES for v in QUOTA if first.get(idx) != v]
+    used = set()
+    for idx, variant in order:
+        if counts[variant] >= QUOTA[variant] or idx in used:
             continue
-        item = candidate(args.source, info, indexed.loc[idx], tasks, mapping, idx, variant)
+        item = candidate(args.source, info, indexed.loc[idx], tasks, mapping, idx, variant,
+                         drive=drive, initial_states=initial_states)
         _, _, task, path, _ = item
-        record._apply_initial_episode_state(robot, idx, path[0], None)
-        result = screen_move(robot, task, path)
+        initial_state = path[0] if initial_states is None else initial_states[idx]
+        record._apply_initial_episode_state(robot, idx, initial_state, None)
+        options = {} if drive == "state" else {"strict_physics": True}
+        result = screen_move(robot, task, path, **options)
         if result["passed"]:
             candidates.append(item)
+            used.add(idx)
             counts[variant] += 1
         if report:
             record_row = dict(episode=idx, variant=variant, speed=VARIANTS[variant][0], frames=len(path), **result)
@@ -172,7 +191,7 @@ def repair_video(target, candidates, robot, mapping, index, camera, dest):
     print(f"Repaired {dest.name} ({camera}, {len(path)} frames)", flush=True)
 
 
-def verify(target):
+def verify(target, *, candidates=None, robot=None, mapping=None):
     info, episodes, _ = record.load_reference_metadata(target)
     meta = json.loads(record.provenance_path_for(target).read_text(encoding="utf-8"))
     manifest = meta["variants"]
@@ -183,16 +202,77 @@ def verify(target):
         raise RuntimeError("Incomplete episode list")
     for camera in ("scene", "wrist"):
         frames = 0
-        for path in (target / "videos" / f"observation.images.{camera}").rglob("*.mp4"):
+        key = f"observation.images.{camera}"
+        for path in (target / "videos" / key).rglob("*.mp4"):
             with av.open(str(path)) as container:
                 stream = container.streams.video[0]
                 if (stream.width, stream.height, stream.average_rate) != (640, 480, 30):
                     raise RuntimeError(f"Unexpected format in {path}")
-                frames += sum(1 for _ in container.decode(stream))
+                first_pts = None
+                for index, frame in enumerate(container.decode(stream)):
+                    if candidates is not None:
+                        if frame.pts is None:
+                            raise RuntimeError(f"Missing video timestamp in {path}")
+                        if first_pts is None:
+                            first_pts = frame.pts
+                        time = (frame.pts - first_pts) * frame.time_base
+                        if abs(float(time) - index / 30) > float(frame.time_base):
+                            raise RuntimeError(f"Nonuniform video timestamps in {path}, frame {index}")
+                    frames += 1
         if frames != info["total_frames"]:
             raise RuntimeError(f"Incomplete {camera} video: {frames} frames")
+        if candidates is not None:
+            duration = episodes[f"videos/{key}/to_timestamp"] - episodes[f"videos/{key}/from_timestamp"]
+            if not np.allclose(duration, episodes.length / 30, atol=1e-4, rtol=0):
+                raise RuntimeError(f"Video ranges do not match the frame clock for {camera}")
         print(f"{camera}: {frames} frames OK")
+    if candidates is not None:
+        saved_map = record.replay_mapping(target, info)
+        if (info["fps"] != 30 or saved_map is None
+                or record.sha256_file(Path(saved_map.source)) != record.sha256_file(Path(mapping.source))):
+            raise RuntimeError("SO-101 mapping or frame clock changed during export")
+        for camera in ("scene", "wrist"):
+            if info["features"][f"observation.images.{camera}"]["shape"] != [480, 640, 3]:
+                raise RuntimeError(f"Unexpected size for camera {camera}")
+        shards = sorted((target / "data").rglob("*.parquet"))
+        frames = pd.concat(pq.read_table(path).to_pandas() for path in shards)
+        if sorted(frames.episode_index.unique()) != list(range(len(candidates))):
+            raise RuntimeError("Frame data does not match episode manifest")
+        for index, episode in frames.groupby("episode_index"):
+            _, _, _, commands, _ = candidates[index]
+            episode = episode.sort_values("frame_index")
+            expected = np.array([mapping.to_model(robot.from_sim(robot.to_sim(command))) for command in commands],
+                                dtype=np.float32)
+            if (not np.array_equal(episode.frame_index, np.arange(len(commands)))
+                    or not np.allclose(episode.timestamp, np.arange(len(commands)) / 30, atol=1e-5, rtol=0)
+                    or not np.array_equal(np.stack(episode.action), expected)
+                    or not np.isfinite(np.stack(episode["observation.state"])).all()):
+                raise RuntimeError(f"Invalid actions, states or timestamps in episode {index}")
     subprocess.run([sys.executable, str(record.REPO_ROOT / "tools/check_f3a_dataset.py"), str(target)], check=True)
+
+
+def replay_provenance(args, mapping):
+    meshes = (MJCF_DIR / "../../assets/meshes/visual").resolve()
+    files = (
+        args.camera_config, record.DEFAULT_CONFIG, DEFAULT_CALIBRATION, Path(mapping.source),
+        args.source / "meta/info.json", args.source / "meta/tasks.parquet",
+        record.DEFAULT_SCENE, record.DEFAULT_SCENE.with_name("board.xml"),
+        record.DEFAULT_SCENE.with_name("pieces.xml"), MJCF_DIR / "nexarm.xml", MJCF_DIR / "workcell.xml",
+        *sorted(meshes.glob("*.stl")), *sorted((args.source / "data").rglob("*.parquet")),
+        *sorted((args.source / "meta/episodes").rglob("*.parquet")),
+    )
+    commit, dirty = record.git_info()
+    return dict(replay_mode=args.drive, git_commit=commit, git_dirty=dirty,
+                mujoco_version=mujoco.__version__,
+                inputs_sha256={str(path): record.sha256_file(path) for path in files},
+                replay_code_sha256={path: record.sha256_file(Path(__file__).with_name(path)) for path in (
+                    "sim_drive50.py", "gripper_replay.py", "pawn_variants.py", "sim.py", "sim_physics.py",
+                    "sim_scene.py", "sim_camera.py", "sim_record.py", "joint_map.py", "check_pawn_replays.py",
+                )},
+                camera_seed_rule="42 + 100 * output_episode_index + camera_index (scene=0, wrist=1)",
+                command_channels=("state_arm_and_action_gripper" if args.drive.startswith("hybrid") else "real_action"),
+                dataset_timebase="30 Hz; pre-action state; camera lag from capture profile",
+                speed_resampling="linear state; zero-order hold source actions; both endpoints preserved")
 
 
 def main():
@@ -202,13 +282,16 @@ def main():
     mode.add_argument("--render", action="store_true", help="Check, render and validate 50 episodes on H:")
     mode.add_argument("--resume", metavar="RUN", help="Continue an interrupted run on H:")
     mode.add_argument("--resume-check", metavar="RUN", help="Read-only check of an interrupted run")
+    parser.add_argument("--drive", choices=MODES, default="state", help="Replay commands for a new run")
     args = parser.parse_args()
+    if args.drive != "state" and (args.resume or args.resume_check):
+        parser.error("--resume and --resume-check use the original state-replay plan")
     root = record.GDRIVE_OUT_DIR
     if root.drive.upper() != "H:" or not root.is_dir():
         parser.error(f"Google Drive unavailable: {root}. No local fallback.")
     args.source = root / "nexarm_chess_v2_so101"
     args.camera_config = record.DEFAULT_CAMERA_CONFIG
-    cfg = record.replay_camera_config(args.source)
+    cfg = camera_config(args.source, args.drive)
     info, episodes, tasks = record.load_reference_metadata(args.source)
     mapping = record.replay_mapping(args.source, info)
     if info["fps"] != 30 or cfg["board"].get("initial_layout") != "standard" or mapping is None:
@@ -216,6 +299,7 @@ def main():
     run = args.resume if args.resume is not None else args.resume_check
     start = 0
     repairs = []
+    initial_states = None if args.drive == "state" else {}
     if run is not None:
         if not re.fullmatch(r"Schach_V2_Sim50_[0-9]{8}_[0-9]{6}", run) or not (root / run).is_dir():
             parser.error("Expected an existing Schach_V2_Sim50_YYYYMMDD_HHMMSS folder on H:")
@@ -230,12 +314,14 @@ def main():
     robot = MujocoRobot(record.DEFAULT_SCENE, fps=info["fps"], config_path=record.DEFAULT_CONFIG,
                         camera_config=cfg, camera_latency_frames=DEFAULT_CAMERA_LATENCY_FRAMES)
     if args.check:
-        candidates = screen(args, info, episodes, tasks, mapping, robot, None)
+        candidates = screen(args, info, episodes, tasks, mapping, robot, None, drive=args.drive,
+                            initial_states=initial_states)
         print("Check OK:", len(candidates), "episodes,", sum(len(c[3]) for c in candidates), "frames")
         return
 
     if args.render:
-        args.out = root / datetime.now().strftime("Schach_V2_Sim50_%Y%m%d_%H%M%S")
+        suffix = "" if args.drive == "state" else f"_{args.drive}"
+        args.out = root / datetime.now().strftime(f"Schach_V2_Sim50{suffix}_%Y%m%d_%H%M%S")
         args.out.mkdir(exist_ok=False)
     print("Output:", args.out, flush=True)
     # Keep LeRobot/PyAV concatenation files on the same volume as the dataset.
@@ -250,13 +336,16 @@ def main():
     try:
         if args.render:
             with (args.out / "screen.csv").open("x", encoding="utf-8", newline="") as report:
-                candidates = screen(args, info, episodes, tasks, mapping, robot, report)
+                candidates = screen(args, info, episodes, tasks, mapping, robot, report, drive=args.drive,
+                                    initial_states=initial_states)
         target = args.out / "sim_variants"
         for repair in repairs:
             repair_video(target, candidates, robot, mapping, *repair)
         # Small chunks avoid rewriting or re-syncing a growing video after every episode.
-        export_candidates(args, info, mapping, robot, candidates, video_files_size_in_mb=1, resume_from=start)
-        verify(target)
+        provenance = None if args.drive == "state" else replay_provenance(args, mapping)
+        export_candidates(args, info, mapping, robot, candidates, video_files_size_in_mb=1, resume_from=start,
+                          initial_states=initial_states, provenance=provenance)
+        verify(target, **({} if provenance is None else dict(candidates=candidates, robot=robot, mapping=mapping)))
         (args.out / "FERTIG.txt").write_text(
             "50 Episoden geprueft. 25 mit 110 % und 25 mit 90 % Geschwindigkeit.\n"
             "Trainingsordner: sim_variants\nZuordnung: sim_variants_provenance.json\n",

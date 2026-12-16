@@ -206,10 +206,9 @@ def load_episode_dataframe(source: Path, episode_row: pd.Series, info: dict[str,
     chunk_idx = int(episode_row["data/chunk_index"])
     file_idx = int(episode_row["data/file_index"])
     data_rel = info["data_path"].format(chunk_index=chunk_idx, file_index=file_idx)
-    df = pq.read_table(source / data_rel).to_pandas()
     ep_idx = int(episode_row["episode_index"])
-    ep_df = df[df["episode_index"] == ep_idx].sort_values("frame_index").reset_index(drop=True)
-    return ep_df
+    df = pq.read_table(source / data_rel, filters=[("episode_index", "=", ep_idx)]).to_pandas()
+    return df.sort_values("frame_index").reset_index(drop=True)
 
 
 def build_user_features(ref_info: dict[str, Any]) -> dict[str, dict[str, Any]]:

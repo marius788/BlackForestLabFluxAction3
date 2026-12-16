@@ -11,7 +11,7 @@ import sim_record as record
 from sim import KEYS, MujocoRobot, square_to_world_xyz
 
 
-def screen_move(robot, task, commands):
+def screen_move(robot, task, commands, *, on_frame=None, on_contact_step=None, strict_physics=False):
     match = re.fullmatch(r"move the white pawn from ([a-h]2) to ([a-h][34])", task)
     if not match:
         raise ValueError(f"Unsupported task: {task!r}")
@@ -38,6 +38,7 @@ def screen_move(robot, task, commands):
     right = model.geom("link_6_right_jaw_collision_0").id
     slab = model.geom("chessboard_slab").id
     penetration = 0.0
+    pad_penetration = 0.0
     touched = set()
     contact_parts = set()
     first_contact = None
@@ -47,15 +48,20 @@ def screen_move(robot, task, commands):
     upright = np.cos(np.deg2rad(15))
 
     def observe():
-        nonlocal penetration, max_shift, peak
+        nonlocal penetration, max_shift, peak, pad_penetration
         nonlocal hold_steps, best_hold, settled_steps, first_contact
         peak = max(peak, pawn.xpos[2])
         shift = data.xpos[others] - initial
         max_shift = max(max_shift, np.sqrt(np.sum(shift * shift, axis=1).max(initial=0)))
         pairs = data.contact.geom
         a, b = pairs[:, 0], pairs[:, 1]
+        if on_contact_step is not None:
+            on_contact_step(frame, a, b, target_geom, left, right)
         board_hit = ((a == slab) & piece_geom[b]) | ((b == slab) & piece_geom[a])
         penetration = max(penetration, -data.contact.dist[board_hit].min(initial=0.0))
+        if strict_physics:
+            pad_hit = (((a == left) | (a == right)) & target_geom[b]) | (((b == left) | (b == right)) & target_geom[a])
+            pad_penetration = max(pad_penetration, -data.contact.dist[pad_hit].min(initial=0.0))
         # A bounce can reach the lift threshold without a grasp. Require contact
         # with both pads during transport, then support by the board after release.
         contacts = np.concatenate((a[target_geom[b]], b[target_geom[a]]))
@@ -75,7 +81,10 @@ def screen_move(robot, task, commands):
                 touched.add(model.body(model.geom_bodyid[obj[j]]).name)
                 contact_parts.add(model.geom(part[j]).name)
 
+    initial_time = data.time if strict_physics else 0
     for frame, command in enumerate(commands):
+        if on_frame is not None:
+            on_frame(frame)
         robot.send_action(dict(zip(KEYS, command.tolist(), strict=True)), on_substep=observe)
 
     delta = pawn.xpos - goal
@@ -92,6 +101,9 @@ def screen_move(robot, task, commands):
         "board_penetration": penetration < 0.001,
         "unintended_contact": not touched,
     }
+    if strict_physics:
+        checks["pad_penetration"] = pad_penetration < 0.001
+        checks["physics_clock"] = np.isclose(data.time - initial_time, len(commands) * robot.steps * dt, atol=1e-7)
     return {
         "move": f"{start}-{end}",
         "passed": all(checks.values()),
@@ -106,6 +118,7 @@ def screen_move(robot, task, commands):
         "touched_others": " ".join(sorted(touched)),
         "contact_parts": " ".join(sorted(contact_parts)),
         "first_contact_frame": first_contact,
+        **({"max_pad_penetration_mm": round(pad_penetration * 1000, 3)} if strict_physics else {}),
     }
 
 

@@ -107,6 +107,13 @@ def square_to_world_xyz(square: str, board_cfg: dict | None = None) -> tuple[flo
         cx, cy = float(board_cfg["center_xy"][0]), float(board_cfg["center_xy"][1])
         sq = float(board_cfg["square_size"])
         z_surf = float(board_cfg["surface_z"])
+        if "pitch_xy" in board_cfg:
+            pitch_x, pitch_y = board_cfg["pitch_xy"]
+            angle = math.radians(board_cfg["yaw_deg"])
+            x = (f_idx - 3.5) * pitch_x
+            y = (r_idx - 3.5) * pitch_y
+            cosine, sine = math.cos(angle), math.sin(angle)
+            return cx + x * cosine - y * sine, cy + x * sine + y * cosine, z_surf
         # Real board layout is rotated 180 deg around +Z (White near arm +y_rel, file 'a' at +x_rel)
         return cx + (3.5 - f_idx) * sq, cy + (3.5 - r_idx) * sq, z_surf
     # Default unaligned board.xml pose: center (0, -0.25), sq=0.025, z=0.01
@@ -191,6 +198,11 @@ def detect_initial_piece_layout(scene_rgb: np.ndarray) -> dict[str, str]:
 
 def build_model(scene: Path, appearance: dict | None = None) -> mujoco.MjModel:
     """Load either the chess scene (chessboard + 32 pieces) or the box-stacking scene."""
+    return build_spec(scene, appearance).compile()
+
+
+def build_spec(scene: Path, appearance: dict | None = None) -> mujoco.MjSpec:
+    """Prepare the shared simulator scene before compiling its geometry."""
     resolved = resolve_scene_path(scene)
     spec = mujoco.MjSpec.from_file(str(resolved))
     is_chess = spec.body("chessboard") is not None
@@ -212,7 +224,7 @@ def build_model(scene: Path, appearance: dict | None = None) -> mujoco.MjModel:
         position = s_cfg.get("pos", [0.42, -0.68, 0.52])
         xyaxes = s_cfg.get("xyaxes", look_at(position, [0.0, -0.25, 0.04]))
         spec.worldbody.add_camera(name="scene", pos=position, xyaxes=xyaxes, fovy=46)
-        return spec.compile()
+        return spec
 
     for key in list(spec.keys):  # they list the old objects' positions
         spec.delete(key)
@@ -244,7 +256,7 @@ def build_model(scene: Path, appearance: dict | None = None) -> mujoco.MjModel:
     spec.worldbody.add_camera(
         name="scene", pos=position, xyaxes=look_at(position, [0.0, -0.15, 0.1]), fovy=50
     )
-    return spec.compile()
+    return spec
 
 
 def load_normalizer(
@@ -287,7 +299,7 @@ class MujocoRobot:
 
     def __init__(
         self,
-        scene: Path,
+        scene: Path | mujoco.MjModel,
         video: Path | None = None,
         fps: float = 30.0,
         config_path: Path | None = None,
@@ -313,7 +325,7 @@ class MujocoRobot:
         self.raw_render = raw_render
         self.camera_latency_frames = int(camera_latency_frames)
         self._frame_buffers: dict[str, collections.deque[np.ndarray]] = {}
-        self.model = build_model(scene, self.camera_cfg)
+        self.model = scene if isinstance(scene, mujoco.MjModel) else build_model(scene, self.camera_cfg)
         self.data = mujoco.MjData(self.model)
         self.video, self.fps = video, fps
         # Preserve the 30 Hz observation clock when refining the contact solver.
@@ -412,7 +424,7 @@ class MujocoRobot:
             dadr = int(self.model.jnt_dofadr[jid])
             x, y, z = square_to_world_xyz(square, board_cfg)
             self.data.qpos[qadr : qadr + 3] = [x, y, z]
-            self.data.qpos[qadr + 3 : qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+            self.data.qpos[qadr + 3 : qadr + 7] = self.model.qpos0[qadr + 3 : qadr + 7]
             self.data.qvel[dadr : dadr + 6] = 0.0
             moved += 1
         if moved:

@@ -1,0 +1,289 @@
+"""Two-phase scripted expert for Queens Kiss in the V3 twin (demo source for Vision-BC / SAC).
+
+Same role as lab12_vision.NexArmVisionEnv.scripted_action: the expert may read the simulator (King
+pose, DLS IK), the stored observation is only {"img", "prop"}. That is why a policy cloned from it
+has to find the rolled King in the two 84x84 images.
+
+Phase 1: follow a recorded 10 Hz track from rl/qk_tracks.npz (only tracks that pass phase 1 in V3):
+         grasp the Queen on d5, knock the King on e5 over, put the Queen down upright on e5, open.
+Phase 2: lift ~6 cm, read the lying King's position and long axis, turn the jaws across it
+         (solve_arm_ik(jaw_axis_xy=...)), descend in a z staircase (+65 / +26 / +16 mm above the
+         board), close, lift to z = 180 mm, carry to BOX_DROP_XYZ, open over the red box, retreat.
+
+Actions are the environment's normalised command steps (cmd += a * max_delta). last_clean_action is
+the noise-free step (BC label), action() returns it plus Gaussian noise (DART, executed action).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from qk_env import BOX_DROP_XYZ, KING_BODY, QK_TRACKS_FILE
+
+FRAME_STRIDE = 3          # 30 Hz track frames per 10 Hz control step
+GRIP_OPEN = 0.0
+GRIP_CLOSED = 100.0
+
+
+class QKTracks:
+    """Recorded commands of the demos that pass phase 1 in V3 (robot frame, 30 Hz)."""
+
+    def __init__(self, path: Path = QK_TRACKS_FILE):
+        z = np.load(path)
+        commands, offsets, lengths = z["commands"], z["offset"], z["length"]
+        self.episodes = z["episode"].astype(int).tolist()
+        self.tracks = [commands[o:o + n].astype(float) for o, n in zip(offsets, lengths, strict=True)]
+        self.release = [self._release_step(t) for t in self.tracks]
+
+    @staticmethod
+    def _release_step(track: np.ndarray) -> int:
+        """10 Hz step at which the gripper first reopens after grasping the Queen (queen released on e5)."""
+        g = track[::FRAME_STRIDE, 5]
+        closed = np.flatnonzero(g >= 45.0)
+        if not len(closed):
+            return len(g) - 1
+        first = int(closed[0])
+        reopen = np.flatnonzero(g[first + 5:] < 40.0)
+        return first + 5 + int(reopen[0]) if len(reopen) else len(g) - 1
+
+    def __len__(self) -> int:
+        return len(self.tracks)
+
+    def start_poses(self) -> np.ndarray:
+        return np.stack([t[0] for t in self.tracks])
+
+    def command(self, i: int, t: int) -> np.ndarray:
+        """Command of track i that a 10 Hz replay targets after control step t (as check_qk_replays)."""
+        track = self.tracks[i]
+        return track[min(FRAME_STRIDE * (t + 1), len(track) - 1)]
+
+    def nearest(self, pose: np.ndarray, scale: np.ndarray, ids=None) -> int:
+        ids = list(range(len(self.tracks))) if ids is None else [int(i) for i in ids]
+        dist = [np.linalg.norm((self.tracks[i][0] - pose) / scale) for i in ids]
+        return ids[int(np.argmin(dist))]
+
+
+@dataclass
+class Waypoint:
+    q: np.ndarray            # 5 arm joints, robot degrees
+    grip: float              # gripper command 0..100
+    xyz: np.ndarray | None   # pinch target for the arrival test (None: wait `steps`)
+    tol: float = 0.008
+    steps: int = 25          # step budget (or the fixed wait when xyz is None)
+    speed: float = 0.5       # max |action| on the arm joints
+    name: str = ""
+
+
+class QKScriptedExpert:
+    """Phase 1 track replay + phase 2 IK pick-and-toss. Call reset() right after env.reset()."""
+
+    RELEASE_HOLD = 4          # steps the track is still followed after the Queen release
+    LIFT_M = 0.060
+    # Pinch height above the supporting surface. The lying King's body axis is ~13 mm up; grasping at
+    # +16 mm put the jaws 6 mm above it, they squeezed the King down and rode up over it (22 tracks with
+    # DR + noise 0.05, 2026-12-16: +16 mm 8/22, +13 mm 15/22, +11 mm 14/22 full successes).
+    Z_STAIRS = (0.065, 0.026, 0.013)
+    CARRY_Z = 0.180
+    CARRY_POINTS = 4          # Cartesian via points between the lift and the box (no joint-space sweep)
+    TABLE_Z = 0.0             # table top; a King that rolled off the board lies 22 mm lower
+    MAX_REACH_M = 0.47
+    MAX_REPLANS = 2
+    SETTLE_SPEED = 0.01       # m/s: plan the pick only once the King has stopped rolling
+    SETTLE_MAX_STEPS = 15
+
+    def __init__(self, env, tracks: QKTracks | None = None, track_ids=None):
+        self.env = env
+        self.tracks = tracks or QKTracks()
+        self.track_ids = track_ids
+        self.last_clean_action = np.zeros(6, dtype=np.float32)
+        self.track = 0
+        self.mode = "track"
+        self.plan: list[Waypoint] = []
+        self.wp_t = 0
+        self.replans = 0
+        self.abort_reason = ""
+        m = env.robot.model
+        kid = m.body(KING_BODY).id
+        self._king_body_geom = m.geom(f"{KING_BODY}_body").id
+        self._king_id = kid
+
+    # ------------------------------------------------------------------ helpers
+    @property
+    def rng(self):
+        return self.env.rng
+
+    def reset(self, track: int | None = None) -> int:
+        env = self.env
+        self.track = self.tracks.nearest(env.cmd, env.scale, self.track_ids) if track is None else int(track)
+        self.mode = "track"
+        self.plan, self.wp_t, self.replans, self.abort_reason = [], 0, 0, ""
+        self._planned_king_xy = None
+        self._king_xy_prev = None
+        self._lift_done = False
+        self._settle_t = 0
+        return self.track
+
+    def _pinch(self) -> np.ndarray:
+        return self.env.robot.data.site_xpos[self.env._pinch].copy()
+
+    def _king(self) -> tuple[np.ndarray, np.ndarray]:
+        """Grasp point (centre of the King's body cylinder) and the King's long axis (unit, world)."""
+        d = self.env.robot.data
+        point = d.geom_xpos[self._king_body_geom].copy()
+        axis = d.xmat[self._king_id].reshape(3, 3)[:, 2].copy()
+        return point, axis
+
+    def _ik(self, xyz, seed, jaw=None, down=0.35, max_err=0.004):
+        """IK with fallbacks: the wrist roll range (120 deg) cannot align every King axis, and some
+        far poses cannot keep the gripper vertical. Relax jaw, then down weight, keep the best."""
+        best = None
+        for jw, dw in ((0.30, down), (0.08, down), (0.0, down * 0.5), (0.0, 0.0)):
+            if jaw is None and jw > 0:
+                continue
+            q = self.env.solve_arm_ik(np.asarray(xyz, dtype=float), seed, jaw_axis_xy=jaw if jw > 0 else None,
+                                      down_weight=dw, jaw_weight=jw)
+            err = self.env.ik_error
+            if best is None or err < best[1] - 1e-4:
+                best = (q, err)
+            if err <= max_err:
+                break
+        return best
+
+    def _step_to(self, q5: np.ndarray, grip: float, speed: float) -> np.ndarray:
+        env = self.env
+        target = np.r_[q5, grip]
+        a = (target - env.cmd) / env.max_delta
+        a[:5] = np.clip(a[:5], -speed, speed)
+        a[5] = np.clip(a[5], -1.0, 1.0)
+        return a
+
+    # ------------------------------------------------------------------ planning
+    def _plan_lift(self) -> None:
+        env = self.env
+        p = self._pinch()
+        seed = env.cmd[:5].copy()
+        target = p + np.array([0.0, 0.0, self.LIFT_M])
+        q, _ = self._ik(target, seed, down=0.15)
+        self.plan = [Waypoint(q, GRIP_OPEN, target, tol=0.012, steps=12, speed=0.4, name="lift")]
+        self.wp_t = 0
+
+    def _plan_king(self) -> bool:
+        """Pick-and-toss waypoints for the current King pose; False if the King is out of reach."""
+        env = self.env
+        surface = env.checker.surface_z
+        point, axis = self._king()
+        # On the board the King's body axis lies ~13 mm above the surface; one that rolled off the
+        # board lies on the table (22 mm lower); below the table it fell onto catch_floor.
+        if point[2] > surface:
+            support = surface
+        elif point[2] > self.TABLE_Z:
+            support = self.TABLE_Z
+        else:
+            self.abort_reason = "king_off_table"
+            return False
+        if float(np.linalg.norm(point[:2])) > self.MAX_REACH_M:
+            self.abort_reason = "king_out_of_reach"
+            return False
+        ax = axis[:2]
+        if np.linalg.norm(ax) < 0.3:      # King still upright: grasp across any horizontal axis
+            ax = np.array([1.0, 0.0])
+        ax = ax / np.linalg.norm(ax)
+        jaw = np.array([-ax[1], ax[0]])  # jaws close across the King's long axis
+        seed = env.cmd[:5].copy()
+        plan = []
+        for i, dz in enumerate(self.Z_STAIRS):
+            xyz = np.array([point[0], point[1], support + dz])
+            q, err = self._ik(xyz, seed, jaw=jaw, down=0.35)
+            if err > 0.006:
+                self.abort_reason = f"ik_{dz * 1000:.0f}mm_{err * 1000:.0f}mm"
+                return False
+            seed = q
+            plan.append(Waypoint(q, GRIP_OPEN, xyz, tol=(0.010, 0.005, 0.004)[i], steps=(25, 15, 12)[i],
+                                 speed=(0.5, 0.25, 0.2)[i], name=f"down{int(dz * 1000)}"))
+        q_grasp = plan[-1].q
+        plan.append(Waypoint(q_grasp, GRIP_CLOSED, None, steps=7, speed=0.2, name="close"))
+        lift = np.array([point[0], point[1], self.CARRY_Z])
+        q, _ = self._ik(lift, q_grasp, jaw=jaw, down=0.2)
+        plan.append(Waypoint(q, GRIP_CLOSED, lift, tol=0.02, steps=20, speed=0.25, name="lift_king"))
+        # Straight Cartesian carry at CARRY_Z: joint-space interpolation swung the arm out over the table
+        # edge (elbow at its limit) and shook the King loose (track 7, 2026-12-16).
+        for k in range(1, self.CARRY_POINTS + 1):
+            f = k / (self.CARRY_POINTS + 1)
+            via = lift + f * (BOX_DROP_XYZ - lift)
+            via[2] = self.CARRY_Z
+            q, _ = self._ik(via, q, down=0.1)
+            plan.append(Waypoint(q, GRIP_CLOSED, via, tol=0.025, steps=8, speed=0.25, name="carry"))
+        q_box, _ = self._ik(BOX_DROP_XYZ, q, down=0.0)
+        plan.append(Waypoint(q_box, GRIP_CLOSED, BOX_DROP_XYZ, tol=0.015, steps=15, speed=0.2, name="carry"))
+        plan.append(Waypoint(q_box, GRIP_OPEN, None, steps=6, speed=0.2, name="open"))
+        retreat = BOX_DROP_XYZ + np.array([0.06, 0.06, 0.04])
+        q_r, _ = self._ik(retreat, q_box, down=0.0)
+        plan.append(Waypoint(q_r, GRIP_OPEN, retreat, tol=0.02, steps=15, speed=0.25, name="retreat"))
+        plan.append(Waypoint(q_r, GRIP_OPEN, None, steps=10_000, speed=0.25, name="hold"))
+        self.plan, self.wp_t = plan, 0
+        self._planned_king_xy = point[:2].copy()
+        return True
+
+    # ------------------------------------------------------------------ control
+    def clean_action(self) -> np.ndarray:
+        env = self.env
+        t = env.t
+        if self.mode == "track":
+            if t <= self.tracks.release[self.track] + self.RELEASE_HOLD:
+                cmd = self.tracks.command(self.track, t)
+                return np.clip((cmd - env.cmd) / env.max_delta, -1.0, 1.0)
+            self.mode = "lift"
+            self._plan_lift()
+            self._settle_t = 0
+        king_xy = self._king()[0][:2]
+        speed = float(np.linalg.norm(king_xy - self._king_xy_prev)) * 10.0 if self._king_xy_prev is not None else 1.0
+        self._king_xy_prev = king_xy
+        if self.mode == "lift" and (self._lift_done or self._advance()):
+            self._lift_done = True
+            self._settle_t += 1
+            if speed < self.SETTLE_SPEED or self._settle_t > self.SETTLE_MAX_STEPS:
+                self.mode = "pick" if self._plan_king() else "abort"
+                if self.mode == "abort":
+                    self.plan = [Waypoint(env.cmd[:5].copy(), GRIP_OPEN, None, steps=10_000, name="abort")]
+                    self.wp_t = 0
+        elif self.mode == "pick":
+            wp = self.plan[0]
+            # The King was nudged before the jaws closed: plan the descent again.
+            if wp.name.startswith("down") and self._planned_king_xy is not None and self.replans < self.MAX_REPLANS:
+                point, _ = self._king()
+                if np.linalg.norm(point[:2] - self._planned_king_xy) > 0.008:
+                    self.replans += 1
+                    if not self._plan_king():
+                        self.mode = "abort"
+                        self.plan = [Waypoint(env.cmd[:5].copy(), GRIP_OPEN, None, steps=10_000, name="abort")]
+            self._advance()
+        wp = self.plan[0]
+        return self._step_to(wp.q, wp.grip, wp.speed)
+
+    def _advance(self) -> bool:
+        """Count a step on the current waypoint; pop it when reached. True when the plan is empty."""
+        wp = self.plan[0]
+        self.wp_t += 1
+        reached = self.wp_t > wp.steps
+        if wp.xyz is not None and np.linalg.norm(self._pinch() - wp.xyz) < wp.tol \
+                and abs(self.env.cmd[5] - wp.grip) < 1.0:
+            reached = True
+        if reached and len(self.plan) > 1:
+            self.plan.pop(0)
+            self.wp_t = 0
+            return False
+        return reached and len(self.plan) == 1 and self.mode == "lift"
+
+    @property
+    def phase(self) -> str:
+        return self.mode if self.mode != "pick" else self.plan[0].name
+
+    def action(self, noise_scale: float = 0.0) -> np.ndarray:
+        clean = self.clean_action().astype(np.float32)
+        self.last_clean_action = clean.copy()
+        if noise_scale > 0:
+            clean = clean + self.rng.normal(0.0, noise_scale, 6)
+        return np.clip(clean, -1.0, 1.0).astype(np.float32)

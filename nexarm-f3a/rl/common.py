@@ -13,6 +13,52 @@ CLOUD_DIR = REPO / "cloud"
 for _p in (CLOUD_DIR, RL_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
+if str(REPO) not in sys.path:             # sim_v3.build_scene (Queens Kiss V3 scene)
+    sys.path.append(str(REPO))
+
+
+def _headless_plugin_shim() -> None:
+    """Make cloud/sim.py importable on a GPU node without LeRobot (sztu-gpu training venv).
+
+    sim.py only needs lerobot_robot_nexarm.bus / .calibration; the package __init__ pulls in the
+    LeRobot robot classes. Only when `lerobot` is missing: register the plugin package without running
+    its __init__ and give calibration.py the two LeRobot names it imports. No effect where LeRobot exists.
+    """
+    import importlib.util
+    import types
+
+    if importlib.util.find_spec("lerobot") is not None or "lerobot_robot_nexarm" in sys.modules:
+        return
+    src = REPO / "plugin" / "src" / "lerobot_robot_nexarm"
+    if not src.is_dir():
+        return
+    from dataclasses import dataclass
+
+    @dataclass
+    class MotorCalibration:   # same fields as lerobot.motors.MotorCalibration
+        id: int
+        drive_mode: int
+        homing_offset: int
+        range_min: int
+        range_max: int
+
+    def enter_pressed() -> bool:
+        return False
+
+    stubs = {"lerobot": {}, "lerobot.motors": {"MotorCalibration": MotorCalibration},
+             "lerobot.utils": {}, "lerobot.utils.utils": {"enter_pressed": enter_pressed}}
+    for name, attrs in stubs.items():
+        module = types.ModuleType(name)
+        module.__dict__.update(attrs)
+        if "." not in name or name == "lerobot.utils":
+            module.__path__ = []
+        sys.modules[name] = module
+    package = types.ModuleType("lerobot_robot_nexarm")
+    package.__path__ = [str(src)]
+    sys.modules["lerobot_robot_nexarm"] = package
+
+
+_headless_plugin_shim()
 
 TASK_FILE = RL_DIR / "pawn_task.json"     # written by make_demos.py, read by the environment
 OUT_DIR = REPO / "outputs" / "rl"         # demos, models, curves (git-ignored)
