@@ -213,7 +213,7 @@ class QKVisionModel:
     Reads the newest frame only: scene + wrist image (resize_real_frame_84 -> (6, 84, 84) uint8) and the
     measured joints. Keeps episode state between requests like RLStateModel: a request with a single
     frame (the client's first plan) or with a new task starts a new episode. Every plan is one 10 Hz
-    policy step as three 30 Hz commands; after the 273-step episode the plan holds the last command.
+    policy step as three 30 Hz commands; after the episode (qk_task.json horizon) the plan holds the last command.
     """
 
     n_obs_steps = 1

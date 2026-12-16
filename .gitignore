@@ -28,3 +28,7 @@ outputs/
 *.env
 !.env.example
 .known_hosts
+
+# Local-only material and MuJoCo crash logs
+/Paper/
+MUJOCO_LOG.TXT
