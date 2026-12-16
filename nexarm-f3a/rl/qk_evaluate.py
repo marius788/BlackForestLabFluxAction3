@@ -272,11 +272,28 @@ def plot(out_png: Path = OUT / "qk_learning_curves.png", out_md: Path = OUT / "q
     return table
 
 
-def reeval_table(n: int = 200, out_md: Path = OUT / "qk_reeval.md") -> dict:
+def _reeval_file(d: Path, tag: str, n: int, max_step: int | None) -> Path | None:
+    """Fresh-eval file of the final or best policy of one seed. Runs longer than max_step (the 600k
+    residual seeds) are compared at max_step: their checkpoint there counts as "final", and "best" is
+    searched only up to max_step, so they stay comparable with the 300k runs."""
+    hist = d / "hist.json"
+    h = json.loads(hist.read_text(encoding="utf-8")) if hist.is_file() else None
+    long_run = bool(max_step and h and h.get("steps") and h["steps"][-1] > max_step)
+    if tag == "final":
+        return d / "ckpt" / f"step_{max_step:06d}_eval{n}.json" if long_run else d / f"policy_eval{n}.json"
+    if not h or not h.get("succ"):
+        return None
+    pairs = [(st, sc) for st, sc in zip(h["steps"], h["succ"]) if not max_step or st <= max_step]
+    best = max(pairs, key=lambda x: x[1])[0]          # first maximum, as the sbatch re-eval picks it
+    return d / "ckpt" / f"step_{best:06d}_eval{n}.json"
+
+
+def reeval_table(n: int = 200, out_md: Path = OUT / "qk_reeval.md", max_step: int | None = 300_000) -> dict:
     """Table of the fresh-scenario re-evaluations written by qk_train.sbatch (policy*_eval<n>.json).
 
     Per method: final policy and best training checkpoint of every seed, pooled over seeds, and a
     two-proportion z-test of each pooled success rate against the pooled final Vision-BC rate.
+    Runs longer than max_step are compared at max_step (see _reeval_file).
     """
     from math import erf, sqrt
 
@@ -285,11 +302,11 @@ def reeval_table(n: int = 200, out_md: Path = OUT / "qk_reeval.md") -> dict:
         for tag in ("final", "best"):
             per_seed = {}
             for d in sorted(root.glob("seed*")):
-                files = [d / f"policy_eval{n}.json"] if tag == "final" else sorted((d / "ckpt").glob(f"step_*_eval{n}.json"))
-                if files and files[-1].is_file():
-                    s = json.loads(files[-1].read_text(encoding="utf-8"))["summary"]
+                f = _reeval_file(d, tag, n, max_step) if kind != "bc" or tag == "final" else None
+                if f is not None and f.is_file():
+                    s = json.loads(f.read_text(encoding="utf-8"))["summary"]
                     per_seed[d.name] = {"success": s["success"], "phase1": s["phase1"], "episodes": s["episodes"],
-                                        "source": files[-1].name}
+                                        "source": f.name}
             if per_seed:
                 k = sum(round(v["success"] * v["episodes"]) for v in per_seed.values())
                 m = sum(v["episodes"] for v in per_seed.values())

@@ -130,3 +130,22 @@ Eine Hypothese gilt nur dann als bestätigt, wenn ihr Kriterium erfüllt ist. Ve
 - Erste Welle: 3 SAC- und 4 Residual-Seeds parallel, je etwa 3–3,5 h. Danach erstellt der erste Report-Job Kurven und die Nachevaluations-Tabelle.
 - Zweite Welle: Residual-Seed 4 startet auf der ersten frei werdenden GPU, danach erstellt der zweite Report-Job alles neu.
 - Gesamt: erste Ergebnisse nach etwa 4 h, vollständig nach etwa 7 h.
+
+### Änderung während des Laufs (17.12., ca. 02:00 Uhr)
+
+Nach etwa 140k Schritten zeigten die Zwischenstände zwei Dinge, die der vorab festgelegte Plan nicht beantworten kann. Dafür kamen zwei Zusatzläufe dazu. Sie stehen in der Auswertung getrennt und zählen nicht zu den Hypothesen H1–H7.
+
+| Beobachtung | Zusatzlauf | Job |
+|---|---|---|
+| Residual lernt den Wurf langsamer als in V1 (bei 140k: 33 % statt 53 %), die Kurven steigen noch | Residual-Seeds 4–6 mit **600k** statt 300k Schritten. Der ursprünglich geplante Seed 4 (300k, Job 343) wurde dafür abgebrochen. | 355 |
+| SAC fällt unter BC, sobald der BC-Anker schwächer wird (ab etwa 90k, Gewicht < 0,8) | Ablation: BC → SAC mit Anker **1,0 → 0,5** statt 1,0 → 0,1, sonst identisch. Ergebnis in `outputs/rl/ablation_sac_anchor05/`. | 354 |
+
+Für den Hauptvergleich bei 300k gilt:
+- **600k-Läufe:** Sie bleiben bis 300k identisch zu einem 300k-Lauf; nur der Replay-Puffer ist größer. Ihr 300k-Checkpoint zählt deshalb als Seed im Hauptvergleich und wird zusätzlich frisch nachevaluiert (`QK_REEVAL_STEPS=300000`).
+- **`make_figures.py`:** schneidet die Verläufe bei 300k ab. Die Abbildung `qk_v2_extra_runs.png` zeigt beide Zusatzläufe.
+- **Dashboard:** Die Ablation erscheint dort nicht (sie liegt nicht unter `qk_*`). Ihre Logs: `logs/qk_sac_anchor05_354_<k>.log`.
+- **Report-Job 345:** wartet jetzt auf Job 355.
+- **Neuer Zeitplan:**
+  - 300k-Läufe fertig gegen 04:00–05:00 Uhr;
+  - Ablation fertig gegen 09:00 Uhr;
+  - 600k-Läufe fertig gegen 11:00 Uhr.

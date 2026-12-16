@@ -337,7 +337,12 @@ def test_reeval_table_pools_seeds_and_tests_against_bc(tmp_path, monkeypatch):
 
     for s, v in enumerate((0.40, 0.50)):
         write(dirs["bc"] / f"seed{s}" / "policy_eval200.json", v)
+    def hist(path: Path, steps, succ):
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "hist.json").write_text(json.dumps({"steps": steps, "succ": succ}), encoding="utf-8")
+
     for s, (fin, best) in enumerate(((0.60, 0.70), (0.70, 0.75))):
+        hist(dirs["residual"] / f"seed{s}", [0, 250000, 300000], [0.0, 0.8, 0.6])
         write(dirs["residual"] / f"seed{s}" / "policy_eval200.json", fin)
         write(dirs["residual"] / f"seed{s}" / "ckpt" / "step_250000_eval200.json", best)
     write(dirs["residual"] / "seed1" / "ckpt" / "step_250000_eval50.json", 0.99, n=50)   # other size: ignored
@@ -346,6 +351,19 @@ def test_reeval_table_pools_seeds_and_tests_against_bc(tmp_path, monkeypatch):
     assert table["bc/final"]["succ"] == 180 and table["bc/final"]["episodes"] == 400
     assert table["residual/final"]["succ"] == 260
     assert table["residual/best"]["rate"] == pytest.approx(0.725)
-    assert "sac/final" not in table
+    assert "sac/final" not in table and "bc/best" not in table
     assert table["residual/final"]["z_vs_bc"] > 5 and table["residual/final"]["p_vs_bc"] < 1e-6
     assert "| residual | best | 2 | 70 / 75 % |" in (tmp_path / "qk_reeval.md").read_text(encoding="utf-8")
+
+    # a 600k run counts with its 300k checkpoint; its best is searched only up to 300k
+    long = dirs["residual"] / "seed2"
+    hist(long, [0, 200000, 300000, 500000, 600000], [0.0, 0.7, 0.6, 0.9, 0.8])
+    write(long / "policy_eval200.json", 0.85)                    # policy at 600k: not used
+    write(long / "ckpt" / "step_500000_eval200.json", 0.88)      # best over 600k: not used
+    write(long / "ckpt" / "step_300000_eval200.json", 0.50)
+    write(long / "ckpt" / "step_200000_eval200.json", 0.65)
+    table = qe.reeval_table(200, tmp_path / "qk_reeval.md")
+    assert table["residual/final"]["seeds"]["seed2"]["source"] == "step_300000_eval200.json"
+    assert table["residual/final"]["succ"] == 260 + 100
+    assert table["residual/best"]["seeds"]["seed2"]["source"] == "step_200000_eval200.json"
+    assert table["residual/best"]["succ"] == 290 + 130

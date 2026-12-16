@@ -1,4 +1,8 @@
-"""Results, figures and hypothesis check for the Queens Kiss V2 run (2026-12-17, Slurm jobs 338-345).
+"""Results, figures and hypothesis check for the Queens Kiss V2 run (2026-12-17, Slurm jobs 338-345, 354, 355).
+
+Main comparison at 300k steps. Extra runs (shown separately, outside the pre-registered hypotheses):
+residual seeds 4-6 trained to 600k (job 355; their 300k checkpoint counts in the main comparison) and the
+SAC anchor ablation (job 354, BC anchor 1.0 -> 0.5 instead of 1.0 -> 0.1, outputs/rl/ablation_sac_anchor05).
 
 Plan and hypotheses: ../Queens_Kiss_Training_V2.md. Run from nexarm-f3a:
 
@@ -29,6 +33,9 @@ REMOTE_RL = "/data/keckmarius/queens_kiss/nexarm-f3a/outputs/rl"
 LOCAL_RL = REPO / "outputs" / "rl_v2"
 SSH = Path(r"C:\Windows\System32\OpenSSH\ssh.exe")
 N_FRESH = 200
+MAX_STEP = 300_000            # main comparison; longer residual seeds (600k) are cut here and shown separately
+ABLATION = "ablation_sac_anchor05"   # BC -> SAC with the BC anchor decaying only to 0.5 (jobs 354)
+GREEN = "#00b894"
 
 # Validated reference palette (dataviz skill), same as the V1 figures.
 BLUE, ORANGE, GREY, LIGHT = "#257de0", "#f47230", "#666666", "#cfcfcf"
@@ -72,9 +79,9 @@ def copy_data(src: Path, data: Path = HERE / "data", img_dir: Path = HERE) -> No
                  "qk_results.md", "qk_reeval.json", "qk_reeval.md"):
         if (src / name).is_file():
             shutil.copy2(src / name, data / name)
-    for kind in METHOD_NAMES:
-        for run in sorted((src / f"qk_{kind}").glob("seed*")):
-            dst = data / f"qk_{kind}" / run.name
+    for family in [f"qk_{k}" for k in METHOD_NAMES] + [ABLATION]:
+        for run in sorted((src / family).glob("seed*")):
+            dst = data / family / run.name
             dst.mkdir(parents=True, exist_ok=True)
             for name in ("args.json", "hist.json", "bc_hist.json", "bc_eval.json", f"policy_eval{N_FRESH}.json"):
                 if (run / name).is_file():
@@ -82,7 +89,7 @@ def copy_data(src: Path, data: Path = HERE / "data", img_dir: Path = HERE) -> No
             ckpt = run / "ckpt"
             fixed = sorted(ckpt.glob("step_*_eval.json"))
             fresh = sorted(ckpt.glob(f"step_*_eval{N_FRESH}.json"))
-            keep = set(fixed[:1] + fixed[-1:] + fresh)
+            keep = set(fixed[:1] + fixed[-1:] + fresh + [ckpt / f"step_{MAX_STEP:06d}_eval.json"])
             keep |= {ckpt / f.name.replace(f"_eval{N_FRESH}", "_eval") for f in fresh}   # fixed score of the best
             for f in keep:
                 if f.is_file():
@@ -97,9 +104,11 @@ def copy_data(src: Path, data: Path = HERE / "data", img_dir: Path = HERE) -> No
 class Runs:
     """All seeds of one method in a data dir (V1 and V2 share the layout)."""
 
-    def __init__(self, data: Path, kind: str):
+    def __init__(self, data: Path, kind: str, family: str | None = None, max_step: int | None = MAX_STEP):
         self.kind = kind
-        self.dirs = sorted((p for p in (data / f"qk_{kind}").glob("seed*") if (p / "args.json").is_file()),
+        self.max_step = max_step
+        root = data / (family or f"qk_{kind}")
+        self.dirs = sorted((p for p in root.glob("seed*") if (p / "args.json").is_file()),
                            key=lambda p: int(p.name.removeprefix("seed")))
 
     def __len__(self):
@@ -108,8 +117,19 @@ class Runs:
     def seed(self, d: Path) -> int:
         return int(d.name.removeprefix("seed"))
 
-    def hist(self, d: Path) -> dict | None:
-        return load(d / "hist.json") if (d / "hist.json").is_file() and self.kind != "bc" else None
+    def hist(self, d: Path, full: bool = False) -> dict | None:
+        """Training-eval history, cut at max_step unless full (long runs keep going to 600k)."""
+        if self.kind == "bc" or not (d / "hist.json").is_file():
+            return None
+        h = load(d / "hist.json")
+        if full or self.max_step is None:
+            return h
+        n = sum(1 for st in h["steps"] if st <= self.max_step)
+        return {k: (v[:n] if isinstance(v, list) and len(v) == len(h["steps"]) else v) for k, v in h.items()}
+
+    def is_long(self, d: Path) -> bool:
+        h = self.hist(d, full=True)
+        return bool(h and self.max_step and h["steps"] and h["steps"][-1] > self.max_step)
 
     def fixed_final(self, d: Path) -> float | None:
         """Success of the final policy on the 50 fixed training-eval scenarios (eval seed 7000)."""
@@ -134,6 +154,8 @@ class Runs:
     def fresh(self, d: Path, which: str = "final") -> dict | None:
         """Summary of the fresh-scenario re-evaluation (eval seed 9000) of the final or best policy."""
         if which == "final":
+            f = d / (f"step_{self.max_step:06d}_eval{N_FRESH}.json" if self.is_long(d) else f"policy_eval{N_FRESH}.json")
+        elif which == "end":                       # the policy at the end of a long run
             f = d / f"policy_eval{N_FRESH}.json"
         else:
             b = self.best(d)
@@ -268,10 +290,15 @@ def outcome_figure(data: Path, out: Path):
 
     def files(kind, fresh_name, fixed_name):
         runs = Runs(data, kind)
-        fr = [d / fresh_name for d in runs.dirs if (d / fresh_name).is_file()]
-        if fr and len(fr) == len(runs.complete()):
+        done = runs.complete()
+        fr = []
+        for d in done:
+            name = f"step_{MAX_STEP:06d}_eval{N_FRESH}.json" if runs.is_long(d) else fresh_name
+            if (d / name).is_file():
+                fr.append(d / name)
+        if fr and len(fr) == len(done):
             return fr, f"{N_FRESH} fresh scenarios"
-        return [d / fixed_name for d in runs.dirs if (d / fixed_name).is_file()], "50 fixed scenarios"
+        return [d / fixed_name for d in done if (d / fixed_name).is_file()], "50 fixed scenarios"
 
     fresh = f"policy_eval{N_FRESH}.json"
     bars = []
@@ -293,6 +320,8 @@ def outcome_figure(data: Path, out: Path):
             for ep in load(p)["episodes"]:
                 counts[classify(ep)] += 1
         n = sum(counts.values())
+        if not n:                                   # eval file without per-episode records
+            continue
         summary[label.replace("\n", " ")] = {**counts, "n": n, "scenarios": scen, "seeds": len(paths)}
         left = 0.0
         for k, color in OUTCOME_COLORS.items():
@@ -401,6 +430,57 @@ def v1_vs_v2_figure(data: Path, out: Path):
     return out
 
 
+def extra_runs_figure(data: Path, out: Path):
+    """Left: residual seeds trained to 600k. Right: BC -> SAC (anchor 1.0 -> 0.1) vs the ablation (1.0 -> 0.5)."""
+    import matplotlib.pyplot as plt
+
+    res = Runs(data, "residual", max_step=None)
+    long_runs = [d for d in res.dirs if Runs(data, "residual").is_long(d)]
+    abl = Runs(data, "sac", family=ABLATION)
+    if not long_runs and not abl.dirs:
+        return None
+    bc = Runs(data, "bc")
+    bc_succ = mean_std([bc.fixed_final(d) for d in bc.dirs])[0]
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.2), sharey=True)
+    for ax in axes:
+        _style(ax)
+        if not math.isnan(bc_succ):
+            ax.axhline(100 * bc_succ, color=GREY, ls="--", lw=1.2)
+            ax.text(3, 100 * bc_succ + 2.5, "Vision-BC", color=TEXT2, fontsize=8.5, va="bottom")
+        ax.set_ylim(-3, 103)
+        ax.set_xlabel("environment steps (thousands, 10 Hz)", color=TEXT2, fontsize=10)
+    ax = axes[0]
+    for d in long_runs:
+        h = res.hist(d, full=True)
+        ax.plot(np.asarray(h["steps"]) / 1000, 100 * np.asarray(h["succ"]), color=ORANGE, lw=1.4,
+                linestyle=SEED_DASHES[res.seed(d) % len(SEED_DASHES)])
+        ax.text(h["steps"][-1] / 1000 + 4, 100 * h["succ"][-1], f"seed {res.seed(d)}", fontsize=8.5, color=TEXT2,
+                va="center")
+    ax.axvline(MAX_STEP / 1000, color=GREY, lw=1, ls=":")
+    ax.set_xlim(0, 650)
+    ax.set_ylabel("success rate (%), 50 fixed scenarios", color=TEXT2, fontsize=10)
+    ax.set_title(f"Vision-Residual-SAC trained to 600k (n = {len(long_runs)} seeds)", color=TEXT, fontsize=11, loc="left")
+    ax = axes[1]
+    for runs, color, label in ((Runs(data, "sac"), BLUE, "anchor 1.0 -> 0.1 (main run)"),
+                               (abl, GREEN, "anchor 1.0 -> 0.5 (ablation)")):
+        hs = [runs.hist(d) for d in runs.dirs]
+        hs = [h for h in hs if h and h["steps"]]
+        if not hs:
+            continue
+        n = min(len(h["steps"]) for h in hs)
+        x = np.asarray(hs[0]["steps"][:n]) / 1000
+        y = 100 * np.asarray([h["succ"][:n] for h in hs])
+        ax.fill_between(x, y.mean(0) - y.std(0), y.mean(0) + y.std(0), color=color, alpha=0.15, lw=0)
+        ax.plot(x, y.mean(0), color=color, lw=2, label=f"{label}, {len(hs)} seeds")
+    ax.set_xlim(0, 330)
+    ax.legend(frameon=False, fontsize=9, loc="lower right")
+    ax.set_title("Vision-BC -> Vision-SAC: how strong must the BC anchor stay?", color=TEXT, fontsize=11, loc="left")
+    fig.tight_layout()
+    fig.savefig(out, dpi=150)
+    plt.close(fig)
+    return out
+
+
 def keyframes(gif: Path, out: Path, fractions=(0.0, 0.25, 0.45, 0.6, 0.8, 1.0)):
     from PIL import Image
 
@@ -500,6 +580,25 @@ def results_md(data: Path, out: Path) -> str:
     hyp.append(("H7", "Frische Nachevaluation höchstens 5 Pp. unter 'letzte 5' (BC: unter fest)",
                 "; ".join(f"{n}: {100 * fx:.0f} -> {100 * fr:.0f} %" for n, fx, fr in gaps) or "–", ok7))
 
+    res_all = Runs(data, "residual", max_step=None)
+    long_runs = [d for d in res.dirs if res.is_long(d)]
+    abl = Runs(data, "sac", family=ABLATION)
+    if long_runs or abl.dirs:
+        lines += ["", "## Zusatzläufe (nicht Teil der vorab festgelegten Hypothesen)", "",
+                  "| Lauf | Seeds | bei 300k: letzte 5 / frisch | Ende: letzte 5 / frisch |", "|---|---|---|---|"]
+        if long_runs:
+            l5_300 = mean_std([res.last5(d) for d in long_runs])
+            fr_300 = mean_std([(res.fresh(d) or {}).get("success") for d in long_runs])
+            l5_end = mean_std([res_all.last5(d) for d in long_runs])
+            fr_end = mean_std([(res.fresh(d, "end") or {}).get("success") for d in long_runs])
+            end = max(res.hist(d, full=True)["steps"][-1] for d in long_runs) // 1000
+            lines.append(f"| Residual bis 600k (Seeds {', '.join(str(res.seed(d)) for d in long_runs)}) | "
+                         f"{len(long_runs)} | {pct(*l5_300)} / {pct(*fr_300)} | {pct(*l5_end)} / {pct(*fr_end)} (bei {end}k) |")
+        if abl.dirs:
+            done = abl.complete()
+            l5 = mean_std([abl.last5(d) for d in done])
+            fr = mean_std([(abl.fresh(d) or {}).get("success") for d in done])
+            lines.append(f"| SAC, Anker 1,0 -> 0,5 (Ablation) | {len(done)}/{len(abl)} | {pct(*l5)} / {pct(*fr)} | – |")
     lines += ["", "## Hypothesen (Kriterien aus Queens_Kiss_Training_V2.md, Abschnitt 4)", "",
               "| # | Kriterium | gemessen | Ergebnis |", "|---|---|---|---|"]
     lines += [f"| {h} | {c} | {m} | {verdict(ok)} |" for h, c, m, ok in hyp]
@@ -521,6 +620,7 @@ def figures(data: Path, out_dir: Path) -> None:
     print(fixed_vs_fresh_figure(data, out_dir / "qk_v2_fixed_vs_fresh.png"))
     if V1_DATA.is_dir():
         print(v1_vs_v2_figure(data, out_dir / "qk_v1_vs_v2.png"))
+    print(extra_runs_figure(data, out_dir / "qk_v2_extra_runs.png"))
     for gif in sorted(out_dir.glob("qk_bc_vs_residual_seed*.gif"))[:1]:
         print(keyframes(gif, out_dir / "qk_v2_bc_vs_residual_keyframes.png"))
     print(results_md(data, out_dir / "qk_v2_results.md"))
