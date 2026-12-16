@@ -116,6 +116,62 @@ def test_load_demos_and_bc(tmp_path):
     assert hist["val_episodes"] == 1 and len(hist["val_mse"]) == 2
     with pytest.raises(ValueError):
         load_demos(tmp_path / "d.npz", "cpu", prop_dim=19)
+    # successful-demo mask (BC regulariser) and frame indices returned by sample()
+    assert int(demos.succ_mask.sum()) == len(demos.succ_idx) and bool(demos.succ_mask[demos.succ_idx].all())
+    failed_frames = (demos.episode_of == 1).nonzero().flatten()
+    assert not bool(demos.succ_mask[failed_frames].any())
+    *b, idx = demos.replay.sample(16, 3, 0.99, return_idx=True)
+    assert len(b) == 7 and torch.equal(b[0], demos.replay.img[idx]) and torch.equal(b[2], demos.replay.act[idx])
+
+
+# ------------------------------------------------------------------------------------------ collapse protection
+def test_bc_reg_weight_schedule():
+    from qk_vision_models import bc_reg_weight
+
+    w = [bc_reg_weight(s, 1.0, 0.1, begin=20_000, duration=100_000) for s in (0, 20_000, 70_000, 120_000, 300_000)]
+    assert np.allclose(w, [1.0, 1.0, 0.55, 0.1, 0.1])
+    assert bc_reg_weight(5, 1.0, 0.0, begin=0, duration=0) == 0.0
+
+
+def _batch(n=8, seed=0):
+    g = torch.Generator().manual_seed(seed)
+    img = torch.randint(0, 256, (n, 6, 84, 84), dtype=torch.uint8, generator=g)
+    prop = torch.randn(n, 13, generator=g)
+    a = torch.rand(n, 6, generator=g) * 2 - 1
+    return img, prop, a, torch.zeros(n, 1), img.clone(), prop.clone(), torch.full((n, 1), 0.99)
+
+
+def _bc_error(agent, batch, n_demo, clean, mask):
+    with torch.no_grad():
+        mu, _ = agent.actor(batch[0], batch[1])
+        return float(((torch.tanh(mu[:n_demo]) - clean) ** 2).sum(-1)[mask].mean())
+
+
+def test_bc_regulariser_masks_and_pulls_actor_to_demo_actions():
+    n_demo = 6
+    clean = torch.full((n_demo, 6), 0.6)
+    clean[4:] = -0.9                                       # frames of a failed demo: must be ignored
+    mask = torch.tensor([True, True, True, True, False, False])
+    errors = {}
+    for weight in (0.0, 20.0):
+        torch.manual_seed(0)
+        agent = VisionSAC(PixelPolicy(prop_dim=13), "cpu", actor_lr=1e-3)
+        agent.bc_weight = weight
+        batch = _batch()
+        before = _bc_error(agent, batch, n_demo, clean, mask)
+        stats = agent.update(batch, train_actor=True, bc=(n_demo, clean, mask))
+        if weight > 0:
+            assert np.isclose(stats["bc_loss"], before, rtol=1e-5)     # loss only over successful-demo rows
+        else:
+            assert np.isnan(stats["bc_loss"])
+        for _ in range(40):
+            agent.update(batch, train_actor=True, bc=(n_demo, clean, mask))
+        errors[weight] = (before, _bc_error(agent, batch, n_demo, clean, mask))
+    assert errors[20.0][1] < 0.25 * errors[20.0][0]                # pulled towards the clean demo actions
+    assert errors[20.0][1] < 0.5 * errors[0.0][1]                  # plain SAC does not do that
+    # a batch without successful-demo frames leaves the actor loss unchanged
+    agent.bc_weight = 1.0
+    assert np.isnan(agent.update(_batch(), bc=(n_demo, clean, torch.zeros(n_demo, dtype=torch.bool)))["bc_loss"])
 
 
 # ------------------------------------------------------------------------------------------ residual band

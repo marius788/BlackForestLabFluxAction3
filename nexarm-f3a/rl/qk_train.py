@@ -17,6 +17,15 @@ SAC (both modes), as in lab12_vision.train_offpolicy + notebook cell lab12v-24:
 * every --eval-every steps: 50 fixed evaluation scenarios ([eval_seed, k]) in a worker pool, and a
   checkpoint ckpt/step_XXXXXX.pt.
 
+Collapse protection (run of 2026-12-16: BC -> SAC fell from 45 % to 0 % within 1000 actor updates):
+* --bc-reg W: TD3+BC-style term W * max(1, mean|Q|) * ||tanh(mu) - a_clean||^2 on the demo half of every batch
+  (successful demos only), W decays linearly to --bc-reg-end over --bc-reg-steps environment steps
+  after the actor is released (DAPG-style). 0 (default) = off, i.e. the plain Lab 12 SACAgent;
+* --actor-delay / --warmup: longer critic burn-in, so the actor follows a calibrated Q;
+* --init-alpha: entropy temperature matched to the reward scale (rewards ~0.03-0.1 per step).
+Recommended for --mode sac: --bc-reg 1.0 --bc-reg-end 0.1 --bc-reg-steps 100000 --actor-delay 20000
+--init-alpha 0.01 (see rl/slurm/qk_submit_all.sh).
+
 GPU node:
     MUJOCO_GL=egl python rl/qk_train.py --mode bc --seed 0
     MUJOCO_GL=egl python rl/qk_train.py --mode sac --seed 0
@@ -36,7 +45,7 @@ import numpy as np
 import torch
 from qk_collect_demos import DEMO_FILES, track_ids
 from qk_evaluate import EVAL_SEED, RUN_DIRS, EvalPool
-from qk_vision_models import (PixelPolicy, PixelReplay, VisionSAC, bc_train, load_demos, load_policy,
+from qk_vision_models import (PixelPolicy, PixelReplay, VisionSAC, bc_reg_weight, bc_train, load_demos, load_policy,
                               random_shift, residual_policy, save_policy)
 
 
@@ -124,17 +133,26 @@ def run_sac(args, device, ids, out: Path) -> None:
     n_step, gamma, batch = args.n_step, args.gamma, args.batch
 
     def sample():
+        """Symmetric batch (demo rows first) + (n_demo, clean demo actions, successful-demo mask)."""
         n_d = batch if len(online) < batch else int(round(batch * args.demo_ratio))
-        parts = [demos.replay.sample(n_d, n_step, gamma)]
+        *demo_part, idx = demos.replay.sample(n_d, n_step, gamma, return_idx=True)
+        parts = [demo_part]
         if batch - n_d > 0:
             parts.append(online.sample(batch - n_d, n_step, gamma))
         img, prop, a, R, img2, prop2, disc = (torch.cat(x, 0) for x in zip(*parts))
-        return random_shift(img), prop, a, R, random_shift(img2), prop2, disc
+        bc = (n_d, demos.clean[idx], demos.succ_mask[idx]) if agent.bc_weight > 0 else None
+        return (random_shift(img), prop, a, R, random_shift(img2), prop2, disc), bc
+
+    actor_release = args.actor_delay // args.utd     # environment step at which the actor starts to move
+    if args.bc_reg > 0:
+        log(f"collapse protection: BC regulariser {args.bc_reg} -> {args.bc_reg_end} over {args.bc_reg_steps} steps "
+            f"after step {actor_release} | actor delay {args.actor_delay} | init alpha {args.init_alpha}")
 
     meta = {"kind": kind, "seed": args.seed, "track_ids": ids, "task": "queens_kiss"}
     (out / "ckpt").mkdir(parents=True, exist_ok=True)
     pool = EvalPool(residual, args.workers, not args.no_dr, ids)
-    hist: dict = {k: [] for k in ("steps", "succ", "ret", "phase1", "train_succ", "c_loss", "alpha", "q", "minutes")}
+    hist: dict = {k: [] for k in ("steps", "succ", "ret", "phase1", "train_succ", "c_loss", "alpha", "q", "minutes",
+                                  "bc_weight", "bc_loss")}
     hist["discarded"] = 0
     t0 = time.time()
 
@@ -149,18 +167,21 @@ def run_sac(args, device, ids, out: Path) -> None:
         for k, v in (("steps", step), ("succ", summary["success"]), ("ret", summary["ret"]),
                      ("phase1", summary["phase1"]), ("train_succ", tr), ("c_loss", stats.get("c_loss", float("nan"))),
                      ("alpha", stats.get("alpha", float(agent.log_alpha.detach().exp()))), ("q", stats.get("q", float("nan"))),
-                     ("minutes", (time.time() - t0) / 60)):
+                     ("minutes", (time.time() - t0) / 60), ("bc_weight", agent.bc_weight),
+                     ("bc_loss", stats.get("bc_loss", float("nan")))):
             hist[k].append(v)
         (out / "hist.json").write_text(json.dumps(hist), encoding="utf-8")
+        bc_txt = f" | bc {agent.bc_weight:.2f} ({hist['bc_loss'][-1]:.4f})" if args.bc_reg > 0 else ""
         log(f"step {step:6d}/{args.steps} | eval success {summary['success']:4.0%} | phase 1 {summary['phase1']:4.0%} | "
             f"return {summary['ret']:6.2f} | exploration success {tr:4.0%} | critic {hist['c_loss'][-1]:.3f} | "
-            f"alpha {hist['alpha'][-1]:.3f} | dropped {hist['discarded']} | {(time.time() - t0) / 60:5.1f} min")
+            f"alpha {hist['alpha'][-1]:.3f}{bc_txt} | dropped {hist['discarded']} | {(time.time() - t0) / 60:5.1f} min")
 
     recent: deque = deque(maxlen=20)
     stats: dict = {}
+    agent.bc_weight = args.bc_reg
     try:
         for k in range(args.warmup):
-            stats = agent.update(sample(), train_actor=False)
+            stats = agent.update(sample()[0], train_actor=False)
             if (k + 1) % 1000 == 0:
                 log(f"  critic warm-up {k + 1}/{args.warmup} | critic loss {stats['c_loss']:.4f} | Q {stats['q']:.2f}")
         agent.actor_frozen_until = agent.n_updates + args.actor_delay
@@ -182,8 +203,11 @@ def run_sac(args, device, ids, out: Path) -> None:
                     log(f"step {step}: dropped unstable episode (frame {info.get('frame')})")
                 o = env.reset()
                 ep = {"img": [o["img"]], "prop": [o["prop"]], "act": [], "rew": []}
+            if args.bc_reg > 0:
+                agent.bc_weight = bc_reg_weight(step, args.bc_reg, args.bc_reg_end, actor_release, args.bc_reg_steps)
             for _ in range(args.utd):
-                stats = agent.update(sample(), train_actor=True)
+                b, bc = sample()
+                stats = agent.update(b, train_actor=True, bc=bc)
             if step >= nxt:
                 nxt += args.eval_every
                 evaluate(step, stats)
@@ -215,6 +239,11 @@ def main():
     parser.add_argument("--actor-lr", type=float, default=1e-4)
     parser.add_argument("--init-alpha", type=float, default=0.1)
     parser.add_argument("--sigma", type=float, default=0.2, help="initial residual exploration std")
+    parser.add_argument("--bc-reg", type=float, default=0.0,
+                        help="collapse protection: initial weight of the Q-normalised BC term (0 = off)")
+    parser.add_argument("--bc-reg-end", type=float, default=0.0, help="BC weight after the decay")
+    parser.add_argument("--bc-reg-steps", type=int, default=100_000,
+                        help="environment steps of the linear decay, counted from the actor release")
     parser.add_argument("--bc", type=Path, help="Vision-BC policy to start SAC from")
     parser.add_argument("--bc-steps", type=int, default=20_000)
     parser.add_argument("--bc-lr", type=float, default=1e-3)
@@ -224,6 +253,8 @@ def main():
     args = parser.parse_args()
     if min(args.steps, args.batch, args.utd, args.eval_every, args.eval_episodes, args.n_step) < 1:
         parser.error("positive steps, batch, utd, eval counts and n_step required")
+    if min(args.bc_reg, args.bc_reg_end, args.bc_reg_steps, args.warmup, args.actor_delay) < 0:
+        parser.error("--bc-reg, --bc-reg-end, --bc-reg-steps, --warmup and --actor-delay must be >= 0")
 
     set_seed(args.seed)
     torch.set_num_threads(2)

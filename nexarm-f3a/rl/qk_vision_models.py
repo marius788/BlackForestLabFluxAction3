@@ -183,12 +183,13 @@ class PixelReplay:
             disc = disc * (1.0 - m + m * gamma)
         return R, disc, i + left.clamp(max=n_step)
 
-    def sample(self, batch, n_step=3, gamma=0.99):
-        """-> img, prop, act, R (n-step return), img_next, prop_next, disc (= gamma^n)."""
+    def sample(self, batch, n_step=3, gamma=0.99, return_idx=False):
+        """-> img, prop, act, R (n-step return), img_next, prop_next, disc (= gamma^n) [, frame indices]."""
         i = self.ok[torch.randint(0, self.m, (batch,), device=self.device)]
         R, disc, nxt = self.nstep(i, n_step, gamma)
-        return (self.img[i], self.prop[i], self.act[i], R.unsqueeze(1),
-                self.img[nxt], self.prop[nxt], disc.unsqueeze(1))
+        out = (self.img[i], self.prop[i], self.act[i], R.unsqueeze(1),
+               self.img[nxt], self.prop[nxt], disc.unsqueeze(1))
+        return (*out, i) if return_idx else out
 
 
 class Demos:
@@ -198,6 +199,9 @@ class Demos:
         self.replay, self.clean, self.succ_idx = replay, clean, succ_idx
         self.episode_of = episode_of     # frame index -> episode index (for held-out splits)
         self.n_ep, self.n_ok = n_ep, n_ok
+        # frame index -> frame belongs to a successful episode (BC regulariser only imitates those)
+        self.succ_mask = torch.zeros(replay.capacity, dtype=torch.bool, device=clean.device)
+        self.succ_mask[succ_idx] = True
 
 
 def load_demos(cache: Path, device, prop_dim: int | None = None) -> Demos:
@@ -286,8 +290,24 @@ def soft_update(net, target, tau):
             pt.mul_(1.0 - tau).add_(tau * p)
 
 
+def bc_reg_weight(step: int, start: float, end: float, begin: int, duration: int) -> float:
+    """Weight of the BC regulariser at environment step `step`: `start` until the actor is released at
+    `begin`, then linear to `end` over `duration` steps, then constant `end` (DAPG-style decay)."""
+    if duration <= 0:
+        return float(end)
+    frac = min(1.0, max(0.0, (step - begin) / duration))
+    return float(start + (end - start) * frac)
+
+
 class VisionSAC:
-    """SACAgent of Lab12_Vision_DRL_Grasping.ipynb (cell lab12v-24) + critic burn-in."""
+    """SACAgent of Lab12_Vision_DRL_Grasping.ipynb (cell lab12v-24) + critic burn-in + optional BC regulariser.
+
+    Collapse protection (`bc_weight` > 0): the actor loss gets a TD3+BC-style term on the demo part of
+    the batch, restricted to frames of successful demos,
+        a_loss = mean(alpha * logpi - min Q) + bc_weight * max(1, mean|Q|) * mean_b sum_j (tanh(mu)_j - a_clean_j)^2,
+    mean|Q| (detached, floored at 1 so the term does not vanish while Q ~ 0) makes the weight independent of
+    the reward / Q scale. The caller anneals bc_weight.
+    """
 
     def __init__(self, policy: PixelPolicy, device, critic_lr=3e-4, actor_lr=1e-4, tau=0.005, init_alpha=0.1):
         self.device, self.tau = device, tau
@@ -304,15 +324,19 @@ class VisionSAC:
         self.target_entropy = -float(policy.act_dim)
         self.n_updates = 0
         self.actor_frozen_until = 0
+        self.bc_weight = 0.0
 
-    def sample(self, img, prop):
-        mu, log_std = self.actor(img, prop)
+    @staticmethod
+    def _squash(mu, log_std):
         dist = torch.distributions.Normal(mu, log_std.exp())
         u = dist.rsample()
         a = torch.tanh(u)
         logp = dist.log_prob(u).sum(-1, keepdim=True)
         logp = logp - (2.0 * (np.log(2.0) - u - F.softplus(-2.0 * u))).sum(-1, keepdim=True)
         return a, logp
+
+    def sample(self, img, prop):
+        return self._squash(*self.actor(img, prop))
 
     @torch.no_grad()
     def act(self, obs, explore=True):
@@ -324,7 +348,10 @@ class VisionSAC:
     def act_eval(self, obs):
         return self.act(obs, explore=False)
 
-    def update(self, batch, train_actor=True):
+    def update(self, batch, train_actor=True, bc=None):
+        """One critic (+ actor + alpha) step. bc = (n_demo, clean, mask): the first n_demo rows of the batch
+        are demo frames with clean expert actions `clean` (n_demo, act_dim); `mask` marks frames of
+        successful demos. Used only when self.bc_weight > 0."""
         img, prop, a, R, img2, prop2, disc = batch
         self.n_updates += 1
         train_actor = train_actor and self.n_updates > self.actor_frozen_until
@@ -341,9 +368,19 @@ class VisionSAC:
         soft_update(self.critic, self.critic_t, self.tau)
         if not train_actor:
             return {"c_loss": c_loss.item(), "q": q1.mean().item()}
-        a_pi, logp = self.sample(img, prop)
-        q1p, q2p = self.critic(img, prop, a_pi)
-        a_loss = (alpha * logp - torch.min(q1p, q2p)).mean()
+        mu, log_std = self.actor(img, prop)
+        a_pi, logp = self._squash(mu, log_std)
+        q_pi = torch.min(*self.critic(img, prop, a_pi))
+        a_loss = (alpha * logp - q_pi).mean()
+        bc_loss = float("nan")
+        if bc is not None and self.bc_weight > 0:
+            n_demo, clean, mask = bc
+            if bool(mask.any()):
+                err = ((torch.tanh(mu[:n_demo]) - clean) ** 2).sum(-1)
+                bc_term = err[mask].mean()
+                q_scale = q_pi.abs().mean().detach().clamp(min=1.0)
+                a_loss = a_loss + self.bc_weight * q_scale * bc_term
+                bc_loss = bc_term.item()
         self.a_opt.zero_grad(set_to_none=True)
         a_loss.backward()
         self.a_opt.step()
@@ -352,4 +389,4 @@ class VisionSAC:
         al_loss.backward()
         self.al_opt.step()
         return {"c_loss": c_loss.item(), "a_loss": a_loss.item(), "alpha": self.log_alpha.exp().item(),
-                "q": q1.mean().item()}
+                "q": q1.mean().item(), "bc_loss": bc_loss}
