@@ -17,10 +17,12 @@ $PY rl/qk_train.py --mode bc --seed 0 --bc-steps 300 --eval-episodes 4 --workers
     --out-dir $S/bc
 echo "== bc done after $(( $(date +%s) - t0 )) s"
 $PY rl/qk_train.py --mode sac --seed 0 --steps 800 --eval-every 400 --eval-episodes 4 --workers $W \
-    --warmup 200 --actor-delay 200 --bc $S/bc/policy.pt --demos $S/demos.npz --out-dir $S/sac
+    --warmup 200 --actor-delay 200 --bc-reg 1.0 --bc-reg-end 0.1 --bc-reg-steps 400 \
+    --bc $S/bc/policy.pt --demos $S/demos.npz --out-dir $S/sac
 echo "== sac done after $(( $(date +%s) - t0 )) s"
 $PY rl/qk_train.py --mode residual --seed 0 --steps 600 --eval-every 300 --eval-episodes 4 --workers $W \
     --warmup 200 --actor-delay 200 --demos $S/demos_res.npz --out-dir $S/residual
 echo "== residual done after $(( $(date +%s) - t0 )) s"
+$PY rl/qk_evaluate.py eval --policy $S/sac/policy.pt --episodes 4 --eval-seed 9000 --workers $W
 $PY rl/qk_evaluate.py gif --a $S/bc/policy.pt --b $S/sac/policy.pt --episode 0 --out $S/bc_vs_sac.gif
 echo "== smoke test passed in $(( $(date +%s) - t0 )) s"

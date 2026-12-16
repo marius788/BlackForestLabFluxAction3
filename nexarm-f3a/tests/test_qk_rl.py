@@ -320,3 +320,32 @@ def test_runner_rejects_wrong_policy(mujoco_ok, tmp_path):
     save_policy(PixelPolicy(prop_dim=13), tmp_path / "p.pt", kind="residual")
     with pytest.raises(ValueError):
         QKVisionPolicyRunner(tmp_path / "p.pt")
+
+
+def test_reeval_table_pools_seeds_and_tests_against_bc(tmp_path, monkeypatch):
+    import json
+
+    import qk_evaluate as qe
+
+    dirs = {k: tmp_path / f"qk_{k}" for k in ("bc", "sac", "residual")}
+    monkeypatch.setattr(qe, "RUN_DIRS", dirs)
+    monkeypatch.setattr(qe, "OUT", tmp_path)
+
+    def write(path: Path, succ: float, n: int = 200):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"summary": {"success": succ, "phase1": 0.8, "episodes": n}}), encoding="utf-8")
+
+    for s, v in enumerate((0.40, 0.50)):
+        write(dirs["bc"] / f"seed{s}" / "policy_eval200.json", v)
+    for s, (fin, best) in enumerate(((0.60, 0.70), (0.70, 0.75))):
+        write(dirs["residual"] / f"seed{s}" / "policy_eval200.json", fin)
+        write(dirs["residual"] / f"seed{s}" / "ckpt" / "step_250000_eval200.json", best)
+    write(dirs["residual"] / "seed1" / "ckpt" / "step_250000_eval50.json", 0.99, n=50)   # other size: ignored
+
+    table = qe.reeval_table(200, tmp_path / "qk_reeval.md")
+    assert table["bc/final"]["succ"] == 180 and table["bc/final"]["episodes"] == 400
+    assert table["residual/final"]["succ"] == 260
+    assert table["residual/best"]["rate"] == pytest.approx(0.725)
+    assert "sac/final" not in table
+    assert table["residual/final"]["z_vs_bc"] > 5 and table["residual/final"]["p_vs_bc"] < 1e-6
+    assert "| residual | best | 2 | 70 / 75 % |" in (tmp_path / "qk_reeval.md").read_text(encoding="utf-8")

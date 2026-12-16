@@ -12,7 +12,7 @@ Phase-dependent residual band (in max_delta units around the zero-residual refer
            pawn band (0.5) would trap the arm on the recorded track, but the King rolls to a different
            square every time (up to +-25 deg shoulder_pan away).
 split = the selected track's Queen release step + QKScriptedExpert.RELEASE_HOLD + 1 (around
-qk_task.json phase2_split_step = 102), the first step at which the scripted expert no longer replays
+qk_task.json phase2_split_step = 98 for the 93-episode tracks), the first step at which the scripted expert no longer replays
 the track but plans with IK.
 
 Base action: phase 1 the V2 feedback base (track command - current command, DemoTracker.action). In

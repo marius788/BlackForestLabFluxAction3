@@ -9,7 +9,7 @@
    so you can watch the Queen grasp, King knock-over, Queen placement on e5 and box toss.
 
 Usage (from repo root or nexarm-f3a/):
-    uv run --offline --project nexarm-f3a/plugin --no-sync --with mujoco python nexarm-f3a/rl/check_qk_replays.py --source "F:\\queens kiss\\nexarm_queens_kiss_20261216_162944"
+    uv run --offline --project nexarm-f3a/plugin --no-sync --with mujoco python nexarm-f3a/rl/check_qk_replays.py --source "F:\\queens kiss\\nexarm_queenskiss_v1" --exclude-episodes 50 80
     uv run --offline --project nexarm-f3a/plugin --no-sync --with mujoco python nexarm-f3a/rl/check_qk_replays.py --view --speed 1.5
 """
 
@@ -47,7 +47,7 @@ from qk_env import (  # noqa: E402
 from rl import queens_kiss as qk_loader  # noqa: E402
 from sim import KEYS  # noqa: E402
 
-DEFAULT_QK_SOURCE = Path(r"F:\queens kiss\nexarm_queens_kiss_20261216_162944")
+DEFAULT_QK_SOURCE = Path(r"F:\queens kiss\nexarm_queenskiss_v1")  # = HF ma2435/nexarm_queenskiss_v1 (95 episodes)
 JOINT_LIMITS_QK = REPO_DIR / "config" / "joint_limits_qk.json"
 ARM_FLOOR = 1.0
 GRIPPER_FLOOR = 5.0
@@ -82,7 +82,8 @@ def load_raw_episodes(source: Path) -> list[dict]:
     return demos
 
 
-def build_task_and_limits(demos: list[dict], drive: str = "action", margin: float = 5.0) -> dict:
+def build_task_and_limits(demos: list[dict], drive: str = "action", margin: float = 5.0,
+                          source_name: str = DEFAULT_QK_SOURCE.name, excluded: list[int] | None = None) -> dict:
     joint_names = [k.removesuffix(".pos") for k in KEYS]
     all_states = np.concatenate([d["state"] for d in demos], axis=0)
     all_actions = np.concatenate([d["action"] for d in demos], axis=0)
@@ -95,7 +96,8 @@ def build_task_and_limits(demos: list[dict], drive: str = "action", margin: floa
 
     limits_payload = {
         "frame": "robot",
-        "source_dataset": "nexarm_queens_kiss_20261216_162944",
+        "source_dataset": source_name,
+        "excluded_episodes": sorted(excluded or []),
         "quantiles": [0.005, 0.995],
         "joints": {
             name: [round(float(lo), 3), round(float(hi), 3)]
@@ -135,7 +137,7 @@ def build_task_and_limits(demos: list[dict], drive: str = "action", margin: floa
     task = {
         "task_name": "queens_kiss",
         "instruction": qk_loader.TASK,
-        "dataset": "nexarm_queens_kiss_20261216_162944",
+        "dataset": source_name,
         "dynamics": drive,
         "control_hz": 10,
         "joints": joint_names,
@@ -148,6 +150,7 @@ def build_task_and_limits(demos: list[dict], drive: str = "action", margin: floa
         "phase2_split_step": median_split,
         "demo_steps_clipped": round(clipped, 4),
         "demo_episodes": [d["episode"] for d in demos],
+        "excluded_episodes": sorted(excluded or []),
     }
     QK_TASK_FILE.write_text(json.dumps(task, indent=2) + "\n", encoding="utf-8")
     return task
@@ -337,6 +340,8 @@ def main() -> None:
     parser.add_argument("--drive", choices=("action", "state"), default="action")
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--episodes", type=int, nargs="+", help="Specific episodes to check/watch")
+    parser.add_argument("--exclude-episodes", type=int, nargs="+", default=[],
+                        help="Episodes left out of the task derivation and the tracks (e.g. incomplete or repeated takes)")
     parser.add_argument("--view", action="store_true", help="Open interactive 3D MuJoCo viewer to watch live")
     parser.add_argument("--expert", action="store_true", help="With --view: use Phase-2 closed-loop IK expert instead of blind open-loop")
     parser.add_argument("--open-loop", action="store_true", help="With --view: force blind open-loop replay (overrides --expert)")
@@ -350,10 +355,15 @@ def main() -> None:
 
     t0 = time.time()
     demos = load_raw_episodes(args.source)
+    excluded = sorted(set(args.exclude_episodes))
+    unknown = sorted(set(excluded) - {d["episode"] for d in demos})
+    if unknown:
+        parser.error(f"--exclude-episodes: {unknown} not in {args.source.name}")
+    demos = [d for d in demos if d["episode"] not in set(excluded)]
     if not QK_TASK_FILE.is_file() or not args.view:
-        task = build_task_and_limits(demos, drive=args.drive)
+        task = build_task_and_limits(demos, drive=args.drive, source_name=args.source.name, excluded=excluded)
         print(
-            f"Abgeleitet: {len(demos)} Episoden -> horizon={task['horizon']} (10 Hz), "
+            f"Abgeleitet: {len(demos)} Episoden (ohne {excluded or '-'}) -> horizon={task['horizon']} (10 Hz), "
             f"phase2_split={task['phase2_split_step']}, max_delta={task['max_delta']}",
             flush=True,
         )

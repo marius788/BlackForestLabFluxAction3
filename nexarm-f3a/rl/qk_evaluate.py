@@ -6,6 +6,7 @@ on the same 50 randomized episodes. Policies act deterministically (tanh(mu)).
 
     python rl/qk_evaluate.py eval  --policy outputs/rl/qk_sac/seed0/policy.pt --episodes 100
     python rl/qk_evaluate.py plot                 # qk_learning_curves.png + qk_results.md
+    python rl/qk_evaluate.py reeval               # qk_reeval.md: final/best checkpoints on fresh scenarios
     python rl/qk_evaluate.py gif --a outputs/rl/qk_bc/seed0/policy.pt --b outputs/rl/qk_sac/seed0/policy.pt
 """
 
@@ -271,6 +272,56 @@ def plot(out_png: Path = OUT / "qk_learning_curves.png", out_md: Path = OUT / "q
     return table
 
 
+def reeval_table(n: int = 200, out_md: Path = OUT / "qk_reeval.md") -> dict:
+    """Table of the fresh-scenario re-evaluations written by qk_train.sbatch (policy*_eval<n>.json).
+
+    Per method: final policy and best training checkpoint of every seed, pooled over seeds, and a
+    two-proportion z-test of each pooled success rate against the pooled final Vision-BC rate.
+    """
+    from math import erf, sqrt
+
+    table: dict = {}
+    for kind, root in RUN_DIRS.items():
+        for tag in ("final", "best"):
+            per_seed = {}
+            for d in sorted(root.glob("seed*")):
+                files = [d / f"policy_eval{n}.json"] if tag == "final" else sorted((d / "ckpt").glob(f"step_*_eval{n}.json"))
+                if files and files[-1].is_file():
+                    s = json.loads(files[-1].read_text(encoding="utf-8"))["summary"]
+                    per_seed[d.name] = {"success": s["success"], "phase1": s["phase1"], "episodes": s["episodes"],
+                                        "source": files[-1].name}
+            if per_seed:
+                k = sum(round(v["success"] * v["episodes"]) for v in per_seed.values())
+                m = sum(v["episodes"] for v in per_seed.values())
+                table[f"{kind}/{tag}"] = {"seeds": per_seed, "succ": k, "episodes": m}
+    ref = table.get("bc/final")
+    lines = [f"# Queens Kiss re-evaluation on {n} fresh scenarios per seed (eval seed 9000)", "",
+             "| method | checkpoint | seeds | success per seed | pooled | phase 1 (mean) | z vs BC | p |",
+             "|---|---|---|---|---|---|---|---|"]
+    for key, row in table.items():
+        kind, tag = key.split("/")
+        rate = row["succ"] / row["episodes"]
+        z = p_val = float("nan")
+        if ref and key != "bc/final":
+            p1, p2 = rate, ref["succ"] / ref["episodes"]
+            pp = (row["succ"] + ref["succ"]) / (row["episodes"] + ref["episodes"])
+            se = sqrt(pp * (1 - pp) * (1 / row["episodes"] + 1 / ref["episodes"]))
+            if se > 0:
+                z = (p1 - p2) / se
+                p_val = 2 * (1 - 0.5 * (1 + erf(abs(z) / sqrt(2))))
+        row.update(rate=rate, z_vs_bc=z, p_vs_bc=p_val)
+        seeds = " / ".join(f"{v['success'] * 100:.0f}" for v in row["seeds"].values())
+        ph1 = np.mean([v["phase1"] for v in row["seeds"].values()]) * 100
+        lines.append(f"| {kind} | {tag} | {len(row['seeds'])} | {seeds} % | {row['succ']}/{row['episodes']} = "
+                     f"{rate * 100:.1f} % | {ph1:.0f} % | {z:+.2f} | {p_val:.4f} |")
+    lines += ["", "best = checkpoint with the highest success on the 50 training-eval scenarios (seed 7000); "
+              "its fresh score shows how much that selection inflated the number."]
+    out_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (OUT / "qk_reeval.json").write_text(json.dumps(table, indent=1), encoding="utf-8")
+    print("\n".join(lines))
+    return table
+
+
 # ------------------------------------------------------------------------------------------ CLI
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -282,6 +333,8 @@ def main():
     e.add_argument("--workers", type=int, default=16)
     e.add_argument("--no-dr", action="store_true")
     sub.add_parser("plot")
+    r = sub.add_parser("reeval")
+    r.add_argument("--episodes", type=int, default=200)
     g = sub.add_parser("gif")
     g.add_argument("--a", type=Path, required=True, help="left policy (e.g. Vision-BC)")
     g.add_argument("--b", type=Path, required=True, help="right policy (e.g. Vision-SAC)")
@@ -292,6 +345,9 @@ def main():
 
     if args.cmd == "plot":
         plot()
+        return
+    if args.cmd == "reeval":
+        reeval_table(args.episodes)
         return
     from qk_vision_models import load_policy
 

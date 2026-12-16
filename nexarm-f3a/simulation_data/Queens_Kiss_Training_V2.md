@@ -16,13 +16,13 @@ V1 lief auf dem Physikstand **vor** der Kalibrierung, mit 20 nutzbaren Bahnen au
 
 | Bereich | V1 | V2 | Grund |
 |---|---|---|---|
-| Physik | Stand vor 19:06 (Wände ohne Kollision, Dame/König falsch skaliert, Brettreibung 1,0, kein Drehachsen-Versatz) | Stand `607f71b` oder der von der Physik-Session als final bestätigte Commit | Figuren fielen vom Tisch, der König rollte unrealistisch, Phase 1 der echten Bahnen nur 44 % |
+| Physik | Stand vor 19:06 (Wände ohne Kollision, Dame/König falsch skaliert, Brettreibung 1,0, kein Drehachsen-Versatz) | Stand `607f71b`, von der Physik-Session am 16.12. als final bestätigt | Figuren fielen vom Tisch, der König rollte unrealistisch, Phase 1 der echten Bahnen nur 44 % |
 | Experte | IK-Griff, König über der Kiste fallen lassen | Closed-Loop-Griff und ballistischer Wurf | Wie im Original-Video; unter DR + DART 0,05 schafft er 64 % statt 51 % |
 | Echte Daten | 50 Episoden, 22 Bahnen (20 nutzbar) | **95 Episoden** im HF-Datensatz [`ma2435/nexarm_queenskiss_v1`](https://huggingface.co/datasets/ma2435/nexarm_queenskiss_v1) | Mehr Bahnen und Startposen; die neue Serie beginnt mit offenerem Greifer und anders angewinkeltem Handgelenk |
-| Aufgabendefinition (`qk_task.json`, Bahnen, Gelenkgrenzen) | aus 50 Episoden | neu aus den 95 Episoden abgeleitet, **ohne** die markierten Episoden 50 (8,5 s, unvollständig) und 80 (45,5 s, zweiter Anlauf) | Sonst würde der Horizont von 273 auf 480 Schritte springen (siehe Annahme A4) |
+| Aufgabendefinition (`qk_task.json`, Bahnen, Gelenkgrenzen) | aus 50 Episoden | neu aus 93 der 95 Episoden abgeleitet, **ohne** die markierten Episoden 50 (8,5 s, unvollständig) und 80 (45,5 s, zweiter Anlauf). Ergebnis: 75 Bahnen statt 41, 93 statt 50 Startposen | Sonst würde der Horizont von 273 auf 480 Schritte springen (siehe Annahme A4) |
 | Vision-SAC | Lab-12-SACAgent ohne Schutz | mit Absturzschutz: `--bc-reg 1.0 --bc-reg-end 0.1 --bc-reg-steps 100000 --actor-delay 20000 --init-alpha 0.01` | Diagnose des Einbruchs in V1, siehe Abschnitt 6 im Ergebnisdokument |
-| Vision-Residual-SAC | 3 Seeds | **5 Seeds**, sonst unverändert | Hauptmethode; 5 Seeds machen die Aussage belastbarer |
-| Evaluation | 50 feste Szenarien (Seed 7000) alle 5k Schritte | wie V1, **zusätzlich** Nachevaluation der letzten und besten Checkpoints auf 200 frischen Szenarien (`--eval-seed 9000`) | Die Bestwerte in V1 waren auf denselben Szenarien ausgewählt und damit geschönt |
+| Vision-Residual-SAC | 3 Seeds | **5 Seeds**, sonst unverändert; Seed 4 läuft in einer zweiten Welle | Hauptmethode; 5 Seeds machen die Aussage belastbarer. gpu0 hat 7 L20 für 8 parallele RL-Jobs |
+| Evaluation | 50 feste Szenarien (Seed 7000) alle 5k Schritte | wie V1, **zusätzlich** bewertet jeder Trainingsjob am Ende seinen letzten und besten Checkpoint auf 200 frischen Szenarien (`--eval-seed 9000`); der Report-Job fasst das in `qk_reeval.md` mit z-Test gegen BC zusammen | Die Bestwerte in V1 waren auf denselben Szenarien ausgewählt und damit geschönt |
 
 **Bewusst unverändert**, damit V1 und V2 vergleichbar bleiben:
 - Netze (Lab 12 Vision) und Belohnungsfunktion;
@@ -30,6 +30,44 @@ V1 lief auf dem Physikstand **vor** der Kalibrierung, mit 20 nutzbaren Bahnen au
 - Lernraten, Batch, n-Schritt, γ;
 - Residual-Bänder;
 - 300k Schritte pro Lauf.
+
+## 2a. Stand nach der Vorbereitung (17.12.2026)
+
+Schritt 2 ist erledigt. Die Annahmen A2 bis A5 sind damit gemessen statt geschätzt:
+
+| | erwartet | gemessen |
+|---|---|---|
+| Phase 1 im offenen Replay (A2) | etwa 74 von 95 | **75 von 93** (ohne Episoden 50 und 80) |
+| Bahnen nach dem Experten-Screening (A2) | etwa 70 | **68 von 75** |
+| Wurf-Experte unter DR + DART 0,05 (A3) | 60–65 % | **65 %** (78/120, lokal, ohne Bilder); ohne Störungen 84 % (57/68) |
+| Horizont (A4) | etwa 334 | **334** Schritte (V1: 273) |
+| `max_delta` (A5) | leichte Änderung | höchstens +7 % (shoulder_lift 12,7 → 13,6°) |
+
+Weitere Änderungen an der Aufgabendefinition:
+- **Startpose:** Die mittlere Startpose verschiebt sich vor allem im Handgelenk (wrist_flex −20,6 → −14,2°), weil die neue Serie anders beginnt.
+- **Befehlsbereich `wrist_roll`:** Die untere Grenze sinkt von −25,7 auf −78,5°. Das kommt fast nur von Episode 51: Dort hat der Bediener das Handgelenk in die andere Richtung gedreht (Median −60°). Die Episode ist eine echte, gültige Demonstration und besteht Phase 1. Für die runde Dame spielt die Drehrichtung keine Rolle. Sie bleibt deshalb drin, der Policy steht im Handgelenk aber ein größerer Bereich offen.
+
+### Warum 18 Episoden Phase 1 im Simulator nicht bestehen
+
+**Phase 1** heißt im Simulator, dass am Ende der Episode alle drei Bedingungen erfüllt sind:
+- Die Dame wurde mit beiden Backen gegriffen (mindestens 30 ms).
+- Der König wurde umgestoßen (mehr als 42° gekippt oder verschoben).
+- Die Dame steht aufrecht (höchstens 20° Neigung) und frei auf e5, höchstens 27 mm von der Feldmitte entfernt und mindestens 80 ms ruhig.
+
+Die echten Befehle werden dafür **blind** abgespielt. In der Realität hat der Bediener kleine Abweichungen per Auge ausgeglichen, im Simulator summieren sie sich. Eine nicht bestandene Episode ist also kein Beleg für eine schlechte Demonstration.
+
+| Ursache | Episoden | Anzahl |
+|---|---|---|
+| Dame kippt beim Absetzen auf e5 oder kurz danach (Schritt 99–143, Dame liegt am Ende 7–26 mm neben e5) | 9, 21, 22, 24, 45, 69, 75 | 7 |
+| Dame kippt in der Greiferhand, wenn sie den König umstößt (Schritt 56–72), landet 32–110 mm daneben | 12, 40, 63, 68 | 4 |
+| Griff geht daneben: Der Greifer schließt neben der Dame, sie wird nie angehoben (die Dame steht noch auf d5, 36 mm = ein Feld von e5) | 1, 44, 79, 85 | 4 |
+| Dame wird schon beim Anfahren umgestoßen (Schritt 5) | 27 | 1 |
+| Dame steht aufrecht, aber 31,5 mm von e5 entfernt (Grenze 27 mm) | 71 | 1 |
+| Simulation numerisch instabil | 89 | 1 |
+
+Im offenen Replay landet der König nie in der Kiste (0/93). Der Wurf hängt davon ab, wohin der König gerollt ist, und muss deshalb im geschlossenen Regelkreis laufen. Genau das übernimmt der Experte bzw. das RL.
+
+Die 18 Episoden bleiben im Hugging-Face-Datensatz. Sie werden nur nicht als Bahnen für den simulierten Experten verwendet.
 
 ## 3. Annahmen
 
@@ -69,20 +107,26 @@ Eine Hypothese gilt nur dann als bestätigt, wenn ihr Kriterium erfüllt ist. Ve
 
 ## 6. Ablauf
 
-1. **Physik final:** Commit bestätigen lassen (A1).
-2. **Aufgabe und Bahnen neu ableiten**, aus dem zusammengeführten Datensatz ohne die Episoden 50 und 80 (A4).
-   - Quelle: `--source "F:/queens kiss/nexarm_queenskiss_v1"` (lokale Kopie von `ma2435/nexarm_queenskiss_v1`). Erzeugt wurde der Datensatz mit `tools/build_qk_dataset.py`.
-   - `check_qk_replays.py` liest bisher alle Episoden einer Quelle. Das Weglassen braucht eine kleine Erweiterung, zum Beispiel `--exclude-episodes`.
-   - Ergebnis prüfen: Horizont, Anzahl der Bahnen, `max_delta`. Danach als eigenen Commit festhalten.
-3. **Tests und Smoke-Test:** `tests/test_qk_rl.py` lokal, `rl/slurm/qk_smoke.sh` auf der Debug-Partition.
-4. **Lauf starten:**
-   - `bash nexarm-f3a/rl/slurm/sync_to_sztu.sh`, danach auf dem Server `qk_submit_all.sh 300000`.
-   - Für 5 Residual-Seeds im Skript `--array=0-4` setzen.
-5. **Nachevaluation** jedes letzten und besten Checkpoints:
-   `python rl/qk_evaluate.py eval --policy <ckpt> --episodes 200 --eval-seed 9000`
+1. ~~**Physik final**~~ – erledigt: `607f71b`, bestätigt am 16.12.
+2. ~~**Aufgabe und Bahnen neu ableiten**~~ – erledigt am 17.12., siehe Abschnitt 2a:
+   ```
+   uv run --offline --project plugin --no-sync --with mujoco python rl/check_qk_replays.py --source "F:/queens kiss/nexarm_queenskiss_v1" --exclude-episodes 50 80
+   ```
+   Die neue Option `--exclude-episodes` trägt die ausgelassenen Episoden in `qk_task.json` ein.
+3. ~~**Tests und Smoke-Test**~~ – lokal 57 Tests grün. Der Smoke-Test auf der Debug-Partition ist bestanden (Job 335, 199 s): Screening 68/75, BC, geschützter SAC (BC-Gewicht 1,0 → 0,1), Residual, Nachevaluation, GIF. Der Nachevaluations-Block aus `qk_train.sbatch` wurde separat auf dem Server getestet, und `qk_submit_all.sh` wurde mit einem Schein-`sbatch` trocken durchlaufen.
+4. **Lauf starten.** Auf dem Server sind die V1-Ergebnisse nach `snapshots/run_326_327_oldphys/outputs_rl/` verschoben, der neue Stand ist synchronisiert. Gestartet wird auf dem Login-Knoten:
+   ```
+   bash /data/keckmarius/queens_kiss/nexarm-f3a/rl/slurm/qk_submit_all.sh 300000
+   ```
+5. **Nachevaluation** läuft automatisch am Ende jedes Trainingsjobs, die Tabelle (`outputs/rl/qk_reeval.md`) im Report-Job.
 6. **Auswertung:**
-   - `qk_evaluate.py plot`;
+   - `bash nexarm-f3a/rl/slurm/sync_to_sztu.sh --pull`;
    - `make_figures.py` mit den V2-Daten in einem neuen Ordner `07_queens_kiss_rl_v2/`;
    - die Hypothesentabelle oben mit „eingetreten / nicht eingetreten“ ausfüllen.
 
-Geschätzte Dauer: 15–30 min für Schritt 2 und 3, etwa 3,5 h für Schritt 4 (Demos und BC etwa 10 min, RL-Läufe parallel etwa 3 h), etwa 30 min für Schritt 5.
+**Zeitplan:** gpu0 hat 7 L20.
+- Demos: etwa 10 min.
+- BC: etwa 15 min, inklusive Nachevaluation.
+- Erste Welle: 3 SAC- und 4 Residual-Seeds parallel, je etwa 3–3,5 h. Danach erstellt der erste Report-Job Kurven und die Nachevaluations-Tabelle.
+- Zweite Welle: Residual-Seed 4 startet auf der ersten frei werdenden GPU, danach erstellt der zweite Report-Job alles neu.
+- Gesamt: erste Ergebnisse nach etwa 4 h, vollständig nach etwa 7 h.
