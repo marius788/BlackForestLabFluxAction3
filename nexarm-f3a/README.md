@@ -27,6 +27,44 @@ Alles per Doppelklick. Immer nur ein Fenster gleichzeitig an den Armen.
 `shell.cmd` öffnet eine Eingabeaufforderung mit aktiver Umgebung, z. B. für
 `lerobot-find-port` oder `lerobot-find-cameras opencv`.
 
+## Queens Kiss
+
+Im Ordner `nexarm-f3a` auf einem neuen Rechner zuerst `setup.ps1` ausführen. Prüft die
+COM-Ports in `_env.cmd`, die Kalibrierung für das Armpaar und mit `check-cameras.cmd` beide
+Kameras. Schließt den Kameratest vor der Aufnahme. Für einen eigenen Speicherort könnt ihr
+`$env:HF_LEROBOT_HOME` in PowerShell auf einen vorhandenen Ordner setzen.
+
+Eine Teleop-Episode umfasst die ganze Sequenz mit weißem Bauern, schwarzem König und Box.
+Klärt die Freigabe für Greifen und Werfen gemäß Kursregel 2.1 vor dem Versuch.
+`record-queens-kiss.cmd` startet eine neue Serie mit 70 Episoden, je 60 Sekunden Aufnahmezeit
+und 25 Sekunden Reset. **→** beendet die Episode, **←** verwirft sie. Nach der ersten
+gelungenen Demo während der Reset-Pause mit **Esc** stoppen und beide Videos prüfen.
+Esc während der Aufnahme kann eine unvollständige Episode speichern.
+
+```powershell
+.\record-queens-kiss.cmd
+.\record-queens-kiss.cmd check
+.\record-queens-kiss.cmd continue
+.\train-queens-kiss.cmd
+```
+
+Check, Fortsetzung und ACT-Training verwenden jeweils die jüngste Serie unter
+`$env:HF_LEROBOT_HOME\local\nexarm_queens_kiss_<Zeitstempel>`. Einen konkreten Ordner
+könnt ihr als letztes Argument angeben, auch für ältere Aufnahmen mit Präfix `nexarm_chess_arena_`.
+Vor dem Fortsetzen und dem Training läuft derselbe Formatcheck wie bei `check`.
+
+Die LeRobot-v3-Aufnahme enthält beide RGB-Videos (640 × 480, 30 Hz), sechs Messwerte
+und sechs Sollwerte pro Frame im NexArm-Koordinatensystem (Grad, Greifer 0–100).
+`rl.queens_kiss.load_recordings(Path(...))` prüft die Tabellen, die Videodauer sowie
+das erste und letzte Bild jeder Episode. Es liefert das LeRobot-Dataset und pro Episode
+10-Hz-Eingaben mit Bildindizes, Gelenkzuständen, Zielwerten und unnormierten Deltas.
+Der Check bewertet das Datenformat. Prüft den Erfolg der Aufgabe getrennt.
+
+Das ACT-Training nutzt die aufgezeichneten Demos für Behavior Cloning. Beim ersten Start lädt
+uv Accelerate und PyTorch bei Bedarf die ResNet-Gewichte. Checkpoints liegen unter
+`outputs/train/`. Für SAC benötigt Queens Kiss noch eine eigene Erfolgserkennung und
+Reward-Berechnung in der Simulation. `rl/make_demos.py` verarbeitet die bisherigen Bauernzüge.
+
 ## Kalibrierung: darauf kommt es an
 
 Die Kalibrierung legt fest, was „0 Grad“ ist und in welche Richtung positiv gezählt wird.
