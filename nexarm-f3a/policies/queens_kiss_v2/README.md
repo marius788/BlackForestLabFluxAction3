@@ -1,0 +1,52 @@
+# Queens Kiss V2 policies
+
+Trained vision policies of the Queens Kiss V2 run (2026-12-17, SZTU Slurm jobs 340-345, 354, 355; code 0694827 and a2e1f31),
+copied byte-identical from the server `outputs/rl/`. Results and analysis: `simulation_data/Queens_Kiss_Training_V2.md`,
+section 7, and `simulation_data/07_queens_kiss_rl_v2/`.
+
+Every policy reads the scene and wrist camera (6 x 84 x 84) plus the measured joints and outputs joint deltas at 10 Hz. It needs the V2 task files in
+this repo: `rl/qk_task.json` (horizon 334) and `rl/qk_tracks.npz` (75 tracks; the residual policies use them as their base controller).
+`args.json` holds the training arguments.
+
+Fresh = success on 200 new randomized scenarios per seed (eval seed 9000, never used for selection), phase 1 in brackets.
+Robot test = slot in `simulation_data/Queens_Kiss_Robot_Test_Protocol.md`.
+
+| method | seed | file | steps | fresh success (phase 1) | robot test |
+|---|---|---|---|---|---|
+| Vision-BC | 0 | `qk_bc/seed0/policy.pt` | BC | 43.5 % (82 %) |  |
+| Vision-BC | 1 | `qk_bc/seed1/policy.pt` | BC | 51.0 % (86 %) |  |
+| Vision-BC | 2 | `qk_bc/seed2/policy.pt` | BC | 60.5 % (81 %) | A |
+| BC -> Vision-SAC, BC anchor 1.0 -> 0.1 | 0 | `qk_sac/seed0/policy.pt` | 300k | 65.0 % (90 %) |  |
+| BC -> Vision-SAC, BC anchor 1.0 -> 0.1 | 1 | `qk_sac/seed1/policy.pt` | 300k | 72.0 % (83 %) | C (spare) |
+| BC -> Vision-SAC, BC anchor 1.0 -> 0.1 | 2 | `qk_sac/seed2/policy.pt` | 300k | 59.5 % (86 %) |  |
+| BC -> Vision-SAC, BC anchor 1.0 -> 0.5 (ablation) | 0 | `ablation_sac_anchor05/seed0/policy.pt` | 300k | 61.0 % (79 %) |  |
+| BC -> Vision-SAC, BC anchor 1.0 -> 0.5 (ablation) | 1 | `ablation_sac_anchor05/seed1/policy.pt` | 300k | 86.0 % (92 %) | C |
+| BC -> Vision-SAC, BC anchor 1.0 -> 0.5 (ablation) | 2 | `ablation_sac_anchor05/seed2/policy.pt` | 300k | 73.0 % (95 %) |  |
+| Vision-Residual-SAC | 0 | `qk_residual/seed0/policy.pt` | 300k | 55.5 % (84 %) |  |
+| Vision-Residual-SAC | 1 | `qk_residual/seed1/policy.pt` | 300k | 54.0 % (83 %) |  |
+| Vision-Residual-SAC | 2 | `qk_residual/seed2/policy.pt` | 300k | 66.0 % (82 %) |  |
+| Vision-Residual-SAC | 3 | `qk_residual/seed3/policy.pt` | 300k | 62.5 % (81 %) |  |
+| Vision-Residual-SAC | 4 | `qk_residual/seed4/policy.pt` | 600k | 76.0 % (87 %) | B |
+| Vision-Residual-SAC | 4 | `qk_residual/seed4/step_300000.pt` | 300k | 65.5 % (81 %) | |
+| Vision-Residual-SAC | 5 | `qk_residual/seed5/policy.pt` | 600k | 68.5 % (83 %) |  |
+| Vision-Residual-SAC | 5 | `qk_residual/seed5/step_300000.pt` | 300k | 59.0 % (83 %) | |
+| Vision-Residual-SAC | 6 | `qk_residual/seed6/policy.pt` | 600k | 74.5 % (86 %) |  |
+| Vision-Residual-SAC | 6 | `qk_residual/seed6/step_300000.pt` | 300k | 62.0 % (86 %) | |
+
+The `step_300000.pt` files of the 600k residual seeds are their 300k checkpoints; they count in the 300k main comparison.
+
+## Use
+
+Run these commands from `nexarm-f3a/`.
+
+Watch a policy in the MuJoCo viewer (same scenarios as the evaluation):
+
+    uv run --offline --project plugin --no-sync --with mujoco python rl/qk_view_policy.py --policy policies/queens_kiss_v2/qk_residual/seed4/policy.pt --episodes 3
+
+Evaluate it again in the simulator:
+
+    uv run --offline --project plugin --no-sync --with mujoco python rl/qk_evaluate.py eval --policy policies/queens_kiss_v2/qk_residual/seed4/policy.pt --episodes 50 --workers 8
+
+Serve it to the real arm. See the robot test protocol for the client side:
+
+    uv run --project plugin --with mujoco --with fastapi --with uvicorn --with opencv-python-headless python cloud/server.py --qk-policy policies/queens_kiss_v2/qk_residual/seed4/policy.pt

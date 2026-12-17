@@ -11,12 +11,12 @@ Jede Policy bekommt **10 Versuche**. Die Versuche laufen reihum: A, B, C, A, B, 
 
 ## 1. Policies auswählen
 
-1. ~~Ergebnisse holen~~ – erledigt am 17.12. Alle Policies liegen lokal unter `outputs/rl_v2/`. Zum erneuten Holen:
+1. ~~Ergebnisse holen~~ – erledigt am 17.12. Die finalen Policies sind im Repo unter `policies/queens_kiss_v2/`, mit Übersicht in der dortigen `README.md`. Die Checkpoints liegen nur auf dem Server. Zum Abholen nach `outputs/rl_v2/`:
    ```
    cd nexarm-f3a
    uv run --offline --project plugin --no-sync python simulation_data/07_queens_kiss_rl_v2/make_figures.py fetch
    ```
-   Danach liegen die Policies unter `outputs/rl_v2/qk_<methode>/seed<k>/policy.pt`.
+   Danach liegen auch alle Checkpoints unter `outputs/rl_v2/qk_<methode>/seed<k>/ckpt/`.
 2. Pro Methode den Seed mit der **höchsten frischen Nachevaluation** der finalen Policy nehmen. Die Werte stehen in `simulation_data/07_queens_kiss_rl_v2/data/qk_reeval.md`, Zeile „final“, Spalte „success per seed“.
    - Nicht nach dem besten Checkpoint auf den 50 festen Szenarien auswählen: Dieser Wert ist durch die Auswahl geschönt.
    - Wenn ein „best“-Checkpoint frisch deutlich besser abschneidet als „final“, darf stattdessen `ckpt/step_XXXXXX.pt` verwendet werden. Den Grund ins Protokoll schreiben.
@@ -24,10 +24,10 @@ Jede Policy bekommt **10 Versuche**. Die Versuche laufen reihum: A, B, C, A, B, 
 
 | Methode | Datei | frische Nachevaluation im Sim |
 |---|---|---|
-| A: Vision-BC | `outputs/rl_v2/qk_bc/seed2/policy.pt` | 60,5 % (Phase 1: 81 %) |
-| B: Vision-Residual-SAC, 600k | `outputs/rl_v2/qk_residual/seed4/policy.pt` | 76,0 % (Phase 1: 87 %) |
-| C: Vision-BC → Vision-SAC, Anker 0,5 | `outputs/rl_v2/ablation_sac_anchor05/seed1/policy.pt` | 86,0 % (Phase 1: 92 %) |
-| Ersatz für C: Vision-BC → Vision-SAC, Hauptlauf | `outputs/rl_v2/qk_sac/seed1/policy.pt` | 72,0 % (Phase 1: 83 %) |
+| A: Vision-BC | `policies/queens_kiss_v2/qk_bc/seed2/policy.pt` | 60,5 % (Phase 1: 81 %) |
+| B: Vision-Residual-SAC, 600k | `policies/queens_kiss_v2/qk_residual/seed4/policy.pt` | 76,0 % (Phase 1: 87 %) |
+| C: Vision-BC → Vision-SAC, Anker 0,5 | `policies/queens_kiss_v2/ablation_sac_anchor05/seed1/policy.pt` | 86,0 % (Phase 1: 92 %) |
+| Ersatz für C: Vision-BC → Vision-SAC, Hauptlauf | `policies/queens_kiss_v2/qk_sac/seed1/policy.pt` | 72,0 % (Phase 1: 83 %) |
 
    Warum diese Auswahl:
    - **Residual:** Der Seed mit 600k Schritten schlägt alle 300k-Seeds; die besten von diesen erreichen 66 und 62 %.
@@ -68,7 +68,7 @@ Die Policies brauchen die Aufgabendateien von V2 im Repo: `rl/qk_task.json` mit 
 **Fenster 1, Server mit der Policy** (läuft lokal auf der CPU, kein GPU-Server nötig):
 ```
 cd nexarm-f3a
-uv run --project plugin --with mujoco --with fastapi --with uvicorn --with opencv-python-headless python cloud/server.py --qk-policy outputs/rl_v2/qk_residual/seed<k>/policy.pt
+uv run --project plugin --with mujoco --with fastapi --with uvicorn --with opencv-python-headless python cloud/server.py --qk-policy policies/queens_kiss_v2/qk_residual/seed4/policy.pt
 ```
 Warten, bis der Server fertig geladen hat: `http://127.0.0.1:8000/health` zeigt `"status": "ready"`. Für jede andere Policy den Server beenden und mit dem anderen Pfad neu starten.
 

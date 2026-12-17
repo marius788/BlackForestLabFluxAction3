@@ -487,6 +487,92 @@ def extra_runs_figure(data: Path, out: Path):
     return out
 
 
+# Failure modes: first failed stage of each fresh-eval episode, finer than the outcome figure.
+QUEEN_E5_TOL_MM = 27.0      # checker tolerance for the queen on e5 (QueensKissChecker)
+KING_PICKED_MM = 50.0       # king lifted more than this = picked up (successes lift it >= 63 mm, median 238)
+FAILURE_MODES = {
+    "grasp": ("queen not grasped", "#c27c00"),
+    "tipped": ("queen tipped at e5", "#f2a600"),
+    "off_e5": ("queen set down off e5 (> 27 mm)", "#f7cd5c"),
+    "not_picked": ("king not picked up", "#c2457a"),
+    "missed": ("king picked up, box missed", "#ee7fac"),
+    "other": ("other (king not knocked over, bystander, physics)", LIGHT),
+}
+
+
+def failure_mode(ep: dict) -> str | None:
+    if ep["success"]:
+        return None
+    failed = set((ep.get("failed") or "").split())
+    if "physics_stable" in failed or ("king_toppled" in failed and "queen_grasp" not in failed):
+        return "other"
+    if "queen_grasp" in failed:
+        return "grasp"
+    if "queen_on_e5" in failed:
+        return "off_e5" if ep.get("queen_e5_error_mm", 0.0) > QUEEN_E5_TOL_MM else "tipped"
+    if "king_in_box" in failed:
+        return "missed" if ep.get("king_lift_mm", 0.0) > KING_PICKED_MM else "not_picked"
+    return "other"
+
+
+def failure_modes_figure(data: Path, out: Path):
+    """Share of all fresh-eval episodes per failure mode (final policies; long runs at 300k and at the end)."""
+    import matplotlib.pyplot as plt
+
+    def fresh_files(runs: Runs, which: str = "final"):
+        return [d / (f"step_{MAX_STEP:06d}_eval{N_FRESH}.json" if which == "final" and runs.is_long(d)
+                     else f"policy_eval{N_FRESH}.json") for d in runs.complete()]
+
+    res, abl = Runs(data, "residual"), Runs(data, "sac", family=ABLATION)
+    rows = [("Vision-BC", fresh_files(Runs(data, "bc"))),
+            ("BC -> SAC, anchor 1.0 -> 0.1", fresh_files(Runs(data, "sac"))),
+            ("BC -> SAC, anchor 1.0 -> 0.5 (extra)", fresh_files(abl)),
+            ("Residual-SAC, 300k", fresh_files(res)),
+            ("Residual-SAC, 600k (extra)", [d / f"policy_eval{N_FRESH}.json" for d in res.dirs if res.is_long(d)])]
+    rows = [(name, [f for f in files if f.is_file()]) for name, files in rows]
+    rows = [(name, files) for name, files in rows if files]
+    if not rows:
+        return None, {}
+    summary = {}
+    fig, ax = plt.subplots(figsize=(12, 0.62 * len(rows) + 1.9))
+    for side in ("top", "right", "left", "bottom"):
+        ax.spines[side].set_visible(False)
+    ax.tick_params(colors=TEXT2, labelsize=9.5, length=0)
+    y = np.arange(len(rows))[::-1]
+    for yi, (name, files) in zip(y, rows):
+        eps = [e for f in files for e in load(f)["episodes"]]
+        modes = [failure_mode(e) for e in eps]
+        n = len(eps)
+        share = {k: sum(m == k for m in modes) / n for k in FAILURE_MODES}
+        summary[name] = {**share, "success": sum(m is None for m in modes) / n, "episodes": n, "seeds": len(files)}
+        left = 0.0
+        for k, (_, color) in FAILURE_MODES.items():
+            w = 100 * share[k]
+            if w <= 0:
+                continue
+            ax.barh(yi, w, left=left, height=0.62, color=color, edgecolor="white", linewidth=2)
+            if w >= 3:
+                ax.text(left + w / 2, yi, f"{w:.0f}", ha="center", va="center", fontsize=9, color=TEXT)
+            left += w
+        ax.text(left + 0.8, yi, f"{left:.0f} % failed  ({len(files)} seeds x {n // len(files)})", va="center",
+                fontsize=8.5, color=TEXT2)
+    ax.set_yticks(y, [r[0] for r in rows], color=TEXT)
+    ax.set_xlim(0, 62)
+    ax.set_xticks(range(0, 51, 10), [f"{v} %" for v in range(0, 51, 10)])
+    ax.xaxis.grid(True, color=GRID, lw=0.8)
+    ax.set_axisbelow(True)
+    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for _, c in FAILURE_MODES.values()]
+    ax.legend(handles, [lab for lab, _ in FAILURE_MODES.values()], ncol=3, frameon=False, fontsize=9,
+              loc="lower left", bbox_to_anchor=(0, 1.0))
+    ax.set_title(f"Queens Kiss V2: why episodes fail (share of all episodes, {N_FRESH} fresh scenarios per seed)",
+                 color=TEXT, fontsize=11, loc="left", pad=46)
+    ax.set_xlabel("share of all evaluation episodes (yellow: phase 1, pink: phase 2)", color=TEXT2, fontsize=9.5)
+    fig.tight_layout()
+    fig.savefig(out, dpi=150)
+    plt.close(fig)
+    return out, summary
+
+
 def keyframes(gif: Path, out: Path, fractions=(0.0, 0.25, 0.45, 0.6, 0.8, 1.0)):
     from PIL import Image
 
@@ -627,6 +713,10 @@ def figures(data: Path, out_dir: Path) -> None:
     if V1_DATA.is_dir():
         print(v1_vs_v2_figure(data, out_dir / "qk_v1_vs_v2.png"))
     print(extra_runs_figure(data, out_dir / "qk_v2_extra_runs.png"))
+    out, modes = failure_modes_figure(data, out_dir / "qk_v2_failure_modes.png")
+    if out:
+        (data / "qk_v2_failure_modes.json").write_text(json.dumps(modes, indent=1), encoding="utf-8")
+        print(out)
     for gif in sorted(out_dir.glob("qk_bc_vs_residual_seed*.gif"))[:1]:
         print(keyframes(gif, out_dir / "qk_v2_bc_vs_residual_keyframes.png"))
     print(results_md(data, out_dir / "qk_v2_results.md"))

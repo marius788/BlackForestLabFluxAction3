@@ -198,15 +198,23 @@ Der zusammengefasste z-Test behandelt alle Episoden als unabhängig. Die Streuun
    - Mit 600k statt 300k Schritten steigen dieselben Seeds von 62 auf 73 % (p < 0,001). Ab etwa 400k flacht die Kurve ab.
    - 300k waren für die V2-Aufgabe also zu kurz. Diese Aufgabe ist schwerer als in V1: kalibrierte Physik, Wurf statt Fallenlassen und ein Horizont von 334 statt 273 Schritten.
 4. **Einzelne Bewertungen auf 50 Szenarien sind zu unsicher.** BC wählt seinen Checkpoint über den Validierungsfehler aus, also nicht über die festen Szenarien. Trotzdem liegt BC frisch 9 Pp. niedriger, bei zwei Seeds sogar 12–15 Pp. Bei 50 Episoden beträgt der Standardfehler etwa 7 Pp., ein Teil des Abstands kann also Zufall sein. Die RL-Werte sind über 5 Bewertungen gemittelt und weichen frisch kaum ab (−2 bis +5 Pp.). Für den Bericht gelten deshalb die frischen Zahlen mit 200 Episoden je Seed.
-5. **Wo es scheitert:**
+5. **Wo es scheitert:** Fehleranalyse über die frischen Szenarien, Abbildung `qk_v2_failure_modes.png`. Gezählt wird für jede Episode die erste Stufe, an der sie scheitert, als Anteil an allen Episoden:
 
-   | Methode | Phase 1 verfehlt | Phase 2 verfehlt | Gesamt-Fehlschläge |
-   |---|---|---|---|
-   | BC | 17 % | 31 % | 48 % |
-   | SAC | 14 % | 21 % | 35 % |
-   | Residual 300k | 17 % | 22 % | 39 % |
+   | Fehlerart | BC | SAC (0,1) | SAC (0,5) | Residual 300k | Residual 600k |
+   |---|---|---|---|---|---|
+   | Dame nicht gegriffen | 10 % | 4 % | 3 % | 4 % | 3 % |
+   | Dame kippt auf e5 | 1 % | 2 % | 1 % | 4 % | 4 % |
+   | Dame neben e5 (> 27 mm) | 4 % | 7 % | 7 % | 9 % | 7 % |
+   | König nicht aufgenommen (≤ 5 cm angehoben) | **23 %** | 4 % | 2 % | 8 % | 3 % |
+   | König aufgenommen, Kiste verfehlt | 8 % | 17 % | 13 % | 15 % | 9 % |
+   | Sonstiges | 1 % | 0 % | 1 % | 0 % | 0 % |
+   | **Fehlschläge gesamt** | **48 %** | **34 %** | **27 %** | **39 %** | **27 %** |
 
-   Phase 2 verfehlt heißt: König nicht in der Kiste. RL verbessert vor allem den Wurf.
+   - **Der größte Gewinn durch RL ist das Aufnehmen des Königs.** BC lässt den umgeworfenen König in 23 % der Episoden einfach liegen; mit RL sind es nur noch 2–8 %. Auch das Greifen der Dame klappt mit RL besser (10 → 3–4 %).
+   - **Die Treffsicherheit des Wurfs ändert RL kaum.** Hat die Policy den König aufgenommen, landet er bei BC zu 86 % in der Kiste, bei SAC zu 80–85 % und bei Residual zu 81 % (300k) bzw. 89 % (600k). Mit RL fliegt der König zwar öfter daneben, das liegt aber daran, dass er überhaupt öfter aufgenommen wird.
+   - **Residual setzt die Dame etwas öfter schief ab** (Dame kippt: 4 % gegenüber 1–2 %). Der Basisregler fährt die echten Demo-Bahnen nach, und auch in der Aufnahme kippte die Dame in 7 von 93 Episoden beim Absetzen. Diesen Fehler übernimmt der Regler aus den Daten.
+   - **600k gegenüber 300k:** Die Verbesserung kommt fast nur aus Phase 2 (König nicht aufgenommen 8 → 3 %, Kiste verfehlt 15 → 9 %). Phase 1 bleibt praktisch gleich.
+   - **Wichtigster Ansatz für weitere Verbesserungen:** die Dame genauer auf e5 setzen. Mit 8–13 % aller Episoden ist das nach dem Wurf die zweitgrößte Fehlerquelle aller RL-Varianten.
 
 **Abbildungen** (in `07_queens_kiss_rl_v2/`):
 
@@ -214,6 +222,7 @@ Der zusammengefasste z-Test behandelt alle Episoden als unabhängig. Die Streuun
 |---|---|
 | `qk_v2_per_seed.png` | Verläufe je Seed |
 | `qk_v2_outcomes.png` | Ausgang je Episode |
+| `qk_v2_failure_modes.png` | Fehlerarten im Detail |
 | `qk_v2_extra_runs.png` | 600k-Läufe und Anker-Ablation |
 | `qk_v2_fixed_vs_fresh.png` | feste gegen frische Bewertung |
 | `qk_v1_vs_v2.png` | Vergleich V1 / V2 |
