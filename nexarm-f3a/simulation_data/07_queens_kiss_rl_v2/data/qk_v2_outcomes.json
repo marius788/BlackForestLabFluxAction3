@@ -1,0 +1,38 @@
+{
+ "Residual base controller alone (residual = 0, before training)": {
+  "success": 0,
+  "phase1": 22,
+  "box": 328,
+  "other": 0,
+  "n": 350,
+  "scenarios": "50 fixed scenarios",
+  "seeds": 7
+ },
+ "Vision-BC": {
+  "success": 310,
+  "phase1": 102,
+  "box": 188,
+  "other": 0,
+  "n": 600,
+  "scenarios": "200 fresh scenarios",
+  "seeds": 3
+ },
+ "Vision-BC -> Vision-SAC (final, 300k steps)": {
+  "success": 393,
+  "phase1": 82,
+  "box": 125,
+  "other": 0,
+  "n": 600,
+  "scenarios": "200 fresh scenarios",
+  "seeds": 3
+ },
+ "Vision-Residual-SAC (final, 300k steps)": {
+  "success": 849,
+  "phase1": 236,
+  "box": 311,
+  "other": 4,
+  "n": 1400,
+  "scenarios": "200 fresh scenarios",
+  "seeds": 7
+ }
+}

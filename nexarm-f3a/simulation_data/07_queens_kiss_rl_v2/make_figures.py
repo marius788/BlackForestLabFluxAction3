@@ -62,7 +62,7 @@ def fetch(host: str = "sztu-gpu") -> None:
     LOCAL_RL.mkdir(parents=True, exist_ok=True)
     ssh = str(SSH) if SSH.exists() else "ssh"
     remote = (f"cd {REMOTE_RL} && tar --exclude='*.npz' --exclude='online_replay*' --exclude='qk_smoke' "
-              "-czf - qk_*")
+              "-czf - qk_* ablation_*")
     with subprocess.Popen([ssh, host, remote], stdout=subprocess.PIPE) as proc:
         with tarfile.open(fileobj=proc.stdout, mode="r|gz") as tf:
             tf.extractall(LOCAL_RL, filter="data")
@@ -340,10 +340,11 @@ def outcome_figure(data: Path, out: Path):
     ax.set_xticks([0, 25, 50, 75, 100], ["0 %", "25 %", "50 %", "75 %", "100 %"])
     used = [k for k in OUTCOME_COLORS if any(v[k] for v in summary.values())]
     handles = [plt.Rectangle((0, 0), 1, 1, color=OUTCOME_COLORS[k]) for k in used]
-    ax.legend(handles, [OUTCOME_LABELS[k] for k in used], ncol=len(used), frameon=False, fontsize=9,
+    ncol = len(used) if len(used) <= 3 else 2
+    ax.legend(handles, [OUTCOME_LABELS[k] for k in used], ncol=ncol, frameon=False, fontsize=9,
               loc="lower left", bbox_to_anchor=(0, 1.0))
     ax.set_title("Queens Kiss V2: outcome per evaluation episode, pooled over seeds (first failed stage)",
-                 color=TEXT, fontsize=11, loc="left", pad=30)
+                 color=TEXT, fontsize=11, loc="left", pad=30 if ncol == len(used) else 46)
     fig.tight_layout()
     fig.savefig(out, dpi=150)
     plt.close(fig)
@@ -450,12 +451,17 @@ def extra_runs_figure(data: Path, out: Path):
         ax.set_ylim(-3, 103)
         ax.set_xlabel("environment steps (thousands, 10 Hz)", color=TEXT2, fontsize=10)
     ax = axes[0]
+    labels = []
     for d in long_runs:
         h = res.hist(d, full=True)
         ax.plot(np.asarray(h["steps"]) / 1000, 100 * np.asarray(h["succ"]), color=ORANGE, lw=1.4,
                 linestyle=SEED_DASHES[res.seed(d) % len(SEED_DASHES)])
-        ax.text(h["steps"][-1] / 1000 + 4, 100 * h["succ"][-1], f"seed {res.seed(d)}", fontsize=8.5, color=TEXT2,
-                va="center")
+        labels.append([100 * h["succ"][-1], h["steps"][-1] / 1000, f"seed {res.seed(d)}"])
+    labels.sort(reverse=True)
+    for i in range(1, len(labels)):                 # keep end labels at least 5 pp apart
+        labels[i][0] = min(labels[i][0], labels[i - 1][0] - 5)
+    for yv, xv, txt in labels:
+        ax.text(xv + 4, yv, txt, fontsize=8.5, color=TEXT2, va="center")
     ax.axvline(MAX_STEP / 1000, color=GREY, lw=1, ls=":")
     ax.set_xlim(0, 650)
     ax.set_ylabel("success rate (%), 50 fixed scenarios", color=TEXT2, fontsize=10)

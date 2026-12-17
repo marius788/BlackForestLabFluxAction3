@@ -1,0 +1,185 @@
+{
+ "bc/final": {
+  "seeds": {
+   "seed0": {
+    "success": 0.435,
+    "phase1": 0.82,
+    "episodes": 200,
+    "source": "policy_eval200.json"
+   },
+   "seed1": {
+    "success": 0.51,
+    "phase1": 0.86,
+    "episodes": 200,
+    "source": "policy_eval200.json"
+   },
+   "seed2": {
+    "success": 0.605,
+    "phase1": 0.81,
+    "episodes": 200,
+    "source": "policy_eval200.json"
+   }
+  },
+  "succ": 310,
+  "episodes": 600,
+  "rate": 0.5166666666666667,
+  "z_vs_bc": NaN,
+  "p_vs_bc": NaN
+ },
+ "sac/final": {
+  "seeds": {
+   "seed0": {
+    "success": 0.65,
+    "phase1": 0.895,
+    "episodes": 200,
+    "source": "policy_eval200.json"
+   },
+   "seed1": {
+    "success": 0.72,
+    "phase1": 0.83,
+    "episodes": 200,
+    "source": "policy_eval200.json"
+   },
+   "seed2": {
+    "success": 0.595,
+    "phase1": 0.865,
+    "episodes": 200,
+    "source": "policy_eval200.json"
+   }
+  },
+  "succ": 393,
+  "episodes": 600,
+  "rate": 0.655,
+  "z_vs_bc": 4.86421607373371,
+  "p_vs_bc": 1.1491132825280914e-06
+ },
+ "sac/best": {
+  "seeds": {
+   "seed0": {
+    "success": 0.68,
+    "phase1": 0.88,
+    "episodes": 200,
+    "source": "step_090000_eval200.json"
+   },
+   "seed1": {
+    "success": 0.675,
+    "phase1": 0.9,
+    "episodes": 200,
+    "source": "step_295000_eval200.json"
+   },
+   "seed2": {
+    "success": 0.615,
+    "phase1": 0.81,
+    "episodes": 200,
+    "source": "step_005000_eval200.json"
+   }
+  },
+  "succ": 394,
+  "episodes": 600,
+  "rate": 0.6566666666666666,
+  "z_vs_bc": 4.924280020910685,
+  "p_vs_bc": 8.467151730862099e-07
+ },
+ "residual/final": {
+  "seeds": {
+   "seed0": {
+    "success": 0.555,
+    "phase1": 0.84,
+    "episodes": 200,
+    "source": "policy_eval200.json"
+   },
+   "seed1": {
+    "success": 0.54,
+    "phase1": 0.83,
+    "episodes": 200,
+    "source": "policy_eval200.json"
+   },
+   "seed2": {
+    "success": 0.66,
+    "phase1": 0.825,
+    "episodes": 200,
+    "source": "policy_eval200.json"
+   },
+   "seed3": {
+    "success": 0.625,
+    "phase1": 0.81,
+    "episodes": 200,
+    "source": "policy_eval200.json"
+   },
+   "seed4": {
+    "success": 0.655,
+    "phase1": 0.81,
+    "episodes": 200,
+    "source": "step_300000_eval200.json"
+   },
+   "seed5": {
+    "success": 0.59,
+    "phase1": 0.83,
+    "episodes": 200,
+    "source": "step_300000_eval200.json"
+   },
+   "seed6": {
+    "success": 0.62,
+    "phase1": 0.855,
+    "episodes": 200,
+    "source": "step_300000_eval200.json"
+   }
+  },
+  "succ": 849,
+  "episodes": 1400,
+  "rate": 0.6064285714285714,
+  "z_vs_bc": 3.7265502758973215,
+  "p_vs_bc": 0.0001941183661973156
+ },
+ "residual/best": {
+  "seeds": {
+   "seed0": {
+    "success": 0.56,
+    "phase1": 0.84,
+    "episodes": 200,
+    "source": "step_300000_eval200.json"
+   },
+   "seed1": {
+    "success": 0.525,
+    "phase1": 0.83,
+    "episodes": 200,
+    "source": "step_270000_eval200.json"
+   },
+   "seed2": {
+    "success": 0.745,
+    "phase1": 0.835,
+    "episodes": 200,
+    "source": "step_270000_eval200.json"
+   },
+   "seed3": {
+    "success": 0.635,
+    "phase1": 0.865,
+    "episodes": 200,
+    "source": "step_250000_eval200.json"
+   },
+   "seed4": {
+    "success": 0.59,
+    "phase1": 0.875,
+    "episodes": 200,
+    "source": "step_190000_eval200.json"
+   },
+   "seed5": {
+    "success": 0.59,
+    "phase1": 0.83,
+    "episodes": 200,
+    "source": "step_300000_eval200.json"
+   },
+   "seed6": {
+    "success": 0.625,
+    "phase1": 0.86,
+    "episodes": 200,
+    "source": "step_285000_eval200.json"
+   }
+  },
+  "succ": 854,
+  "episodes": 1400,
+  "rate": 0.61,
+  "z_vs_bc": 3.878035573798981,
+  "p_vs_bc": 0.00010530332206792892
+ }
+}

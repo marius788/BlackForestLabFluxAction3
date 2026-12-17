@@ -2,16 +2,16 @@
 
 Ziel: die im Simulator trainierten Policies aus Lauf V2 am echten Arm vergleichen (Kurs-Punkt 4: feinjustierte Policy am realen Roboter). Gemessen wird mit denselben Kriterien wie im Simulator, damit sich Sim und Realität direkt gegenüberstellen lassen.
 
-**Verglichen werden:**
+**Verglichen werden** (Auswahl in Abschnitt 1, eingetragen am 17.12.):
 - **Vision-BC:** vor dem RL;
-- **Vision-Residual-SAC:** nach dem RL, die Hauptmethode;
-- optional **Vision-BC → Vision-SAC**.
+- **Vision-Residual-SAC:** nach dem RL, 600k Schritte;
+- **Vision-BC → Vision-SAC:** nach dem RL, Variante mit BC-Anker 0,5.
 
-Jede Policy bekommt **10 Versuche**. Die Versuche laufen abwechselnd: A, B, A, B … So verteilen sich Licht-, Akku- und Verschleißeffekte gleichmäßig auf die Methoden.
+Jede Policy bekommt **10 Versuche**. Die Versuche laufen reihum: A, B, C, A, B, C … So verteilen sich Licht-, Akku- und Verschleißeffekte gleichmäßig auf die Methoden. Reicht die Zeit nur für zwei Policies, zuerst Residual und SAC testen.
 
 ## 1. Policies auswählen
 
-1. Ergebnisse holen. Das muss nach Abschluss aller Jobs passieren, also ab etwa 07:30:
+1. ~~Ergebnisse holen~~ – erledigt am 17.12. Alle Policies liegen lokal unter `outputs/rl_v2/`. Zum erneuten Holen:
    ```
    cd nexarm-f3a
    uv run --offline --project plugin --no-sync python simulation_data/07_queens_kiss_rl_v2/make_figures.py fetch
@@ -20,13 +20,21 @@ Jede Policy bekommt **10 Versuche**. Die Versuche laufen abwechselnd: A, B, A, B
 2. Pro Methode den Seed mit der **höchsten frischen Nachevaluation** der finalen Policy nehmen. Die Werte stehen in `simulation_data/07_queens_kiss_rl_v2/data/qk_reeval.md`, Zeile „final“, Spalte „success per seed“.
    - Nicht nach dem besten Checkpoint auf den 50 festen Szenarien auswählen: Dieser Wert ist durch die Auswahl geschönt.
    - Wenn ein „best“-Checkpoint frisch deutlich besser abschneidet als „final“, darf stattdessen `ckpt/step_XXXXXX.pt` verwendet werden. Den Grund ins Protokoll schreiben.
-3. Gewählte Dateien hier eintragen:
+3. Gewählte Dateien (Werte aus `qk_reeval.md` bzw. `qk_v2_results.md`; Phase 1 in Klammern):
 
 | Methode | Datei | frische Nachevaluation im Sim |
 |---|---|---|
-| Vision-BC | `outputs/rl_v2/qk_bc/seed_/policy.pt` | _ % |
-| Vision-Residual-SAC | `outputs/rl_v2/qk_residual/seed_/policy.pt` | _ % |
-| (Vision-SAC) | `outputs/rl_v2/qk_sac/seed_/policy.pt` | _ % |
+| A: Vision-BC | `outputs/rl_v2/qk_bc/seed2/policy.pt` | 60,5 % (Phase 1: 81 %) |
+| B: Vision-Residual-SAC, 600k | `outputs/rl_v2/qk_residual/seed4/policy.pt` | 76,0 % (Phase 1: 87 %) |
+| C: Vision-BC → Vision-SAC, Anker 0,5 | `outputs/rl_v2/ablation_sac_anchor05/seed1/policy.pt` | 86,0 % (Phase 1: 92 %) |
+| Ersatz für C: Vision-BC → Vision-SAC, Hauptlauf | `outputs/rl_v2/qk_sac/seed1/policy.pt` | 72,0 % (Phase 1: 83 %) |
+
+   Warum diese Auswahl:
+   - **Residual:** Der Seed mit 600k Schritten schlägt alle 300k-Seeds; die besten von diesen erreichen 66 und 62 %.
+   - **SAC:** Die Anker-Variante war im Simulator die beste SAC-Variante.
+   - **Auswahleffekt:** Der beste von drei Seeds ist leicht geschönt. Ehrlicher ist der Mittelwert über die Seeds (73 / 73 / 52 % für SAC-Anker-0,5 / Residual-600k / BC).
+
+   Alle vier Dateien wurden am 17.12. mit `rl/qk_runtime.py` geladen und ausgeführt: Pläne mit 3 × 6 Befehlen, je Schritt etwa 10 ms auf der CPU. Die Residual-Policy wählt beim Start ihre Basisbahn selbst.
 
 Die Policies brauchen die Aufgabendateien von V2 im Repo: `rl/qk_task.json` mit Horizont 334 und `rl/qk_tracks.npz` mit 75 Bahnen; beide sind seit Commit `0694827` im Repo. Ältere Policies aus V1 passen **nicht** zu diesen Dateien.
 

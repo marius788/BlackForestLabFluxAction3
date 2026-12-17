@@ -149,3 +149,82 @@ Für den Hauptvergleich bei 300k gilt:
   - 300k-Läufe fertig gegen 04:00–05:00 Uhr;
   - Ablation fertig gegen 09:00 Uhr;
   - 600k-Läufe fertig gegen 11:00 Uhr.
+
+## 7. Ergebnis (17.12.2026)
+
+Alle Jobs sind fertig. Code-Stand 0694827, Zusatzläufe ab a2e1f31.
+- **Rohdaten:** `07_queens_kiss_rl_v2/data/`.
+- **Abbildungen und automatische Tabelle:** `07_queens_kiss_rl_v2/` (`make_figures.py`, Tabelle `qk_v2_results.md`).
+
+### Hauptergebnis: frische Nachevaluation
+
+200 neue Szenarien je Seed (eval seed 9000), finale Policies, Episoden über die Seeds zusammengefasst:
+
+| Methode | Seeds | Erfolg | je Seed | vs. Vision-BC |
+|---|---|---|---|---|
+| Vision-BC | 3 | **51,7 %** (310/600) | 44 / 51 / 60 % | – |
+| Vision-BC → Vision-SAC (Anker 1,0 → 0,1) | 3 | **65,5 %** (393/600) | 65 / 72 / 60 % | z = 4,9, p < 0,001 |
+| Vision-Residual-SAC, 300k | 7 | **60,6 %** (849/1400) | 56 / 54 / 66 / 62 / 66 / 59 / 62 % | z = 3,7, p < 0,001 |
+| *Zusatz:* SAC, Anker 1,0 → 0,5 | 3 | **73,3 %** (440/600) | 61 / 86 / 73 % | z = 7,8, p < 0,001 |
+| *Zusatz:* Residual, 600k (Seeds 4–6) | 3 | **73,0 %** (438/600) | 76 / 68 / 74 % | z = 7,6, p < 0,001 |
+
+Bei Residual 300k zählen die Seeds 4–6 mit ihrem 300k-Checkpoint.
+
+Der zusammengefasste z-Test behandelt alle Episoden als unabhängig. Die Streuung zwischen den Seeds bleibt dabei unberücksichtigt, der Test überschätzt also die Sicherheit etwas. Bei nur 3 Seeds je Methode sind die Seed-Mittelwerte die vorsichtigere Angabe:
+- SAC: 66 ± 5 %
+- Residual 300k: 61 ± 4 %
+- SAC-Anker 0,5: 73 ± 10 %
+- Residual 600k: 73 ± 3 %
+- BC: 52 ± 7 %
+
+### Hypothesen
+
+| # | Ergebnis | gemessen |
+|---|---|---|
+| H1 | **eingetreten** | Demos: 64 % Erfolg, 80 % Phase 1 (120/187) |
+| H2 | **eingetreten** | Vision-BC: 61 ± 11 % fest, 52 ± 7 % frisch (V1: 44 %) |
+| H3 | nicht eingetreten | SAC bricht zweimal ein. Zuerst kurz nach dem Actor-Start (25–35k, Seeds 0 und 2). Dann bei allen Seeds zwischen 100k und 150k, mit einem Minimum von 0–4 %, ab dem Punkt, an dem der Anker unter etwa 0,3 fällt. Bis 300k erholen sich alle Seeds über das BC-Niveau. |
+| H4 | nicht eingetreten | SAC, letzte 5: 61 ± 5 % gegen BC 61 ± 11 % (fest). Frisch liegt SAC dagegen 14 Pp. über BC (66 gegen 52 %). Auf den festen Szenarien wurde BC nur einmal mit 50 Episoden je Seed bewertet. Dieser Wert ist daher unsicher und liegt hier vermutlich zu hoch (siehe H7). |
+| H5 | knapp nicht eingetreten | Residual, letzte 5: 63 ± 8 % (Ziel ≥ 65 %); Basisregler allein: 0 % Erfolg, 94 % Phase 1 |
+| H6 | **eingetreten** | Residual 849/1400 gegen BC 310/600, z = 3,7, p = 0,0002. Gemessen auf den frischen Szenarien mit 7 Seeds statt wie geplant 5 × 50. |
+| H7 | nicht eingetreten (nur BC) | BC: 61 → 52 % (−9 Pp.); SAC: 61 → 66 %; Residual: 63 → 61 %. Nur bei BC fällt der Wert auf den frischen Szenarien deutlich ab. |
+
+### Erkenntnisse für den Bericht
+
+1. **RL verbessert die Imitations-Policy deutlich.** Beide Verfahren liegen auf ungesehenen Szenarien 9–14 Pp. über Vision-BC. Mit den Zusatzläufen sind es über 20 Pp. Das ist der Vorher-Nachher-Nachweis (Kurs-Punkt 3).
+2. **Der Absturzschutz verschiebt den SAC-Einbruch, verhindert ihn aber nicht.** In V1 brach SAC direkt nach dem Actor-Start auf 0 % ein. In V2 hält der Anker die Policy anfangs auf BC-Niveau. Sobald sein Gewicht unter etwa 0,3 fällt, bricht SAC trotzdem ein (Minimum bei etwa 125k) und erholt sich bis 300k vollständig. Die Ablation mit dem Anker bei 0,5 hat keinen Einbruch und endet bei 73 %. Eine dauerhafte Regularisierung zur BC-Policy ist für Pixel-SAC mit dünnem Reward also entscheidend. Bei 3 Seeds mit großer Streuung (61–86 %) ist das ein starker Hinweis, aber kein Beweis.
+3. **Residual-RL lernt stabil, braucht aber Zeit.**
+   - Bis etwa 80k gelingt kein einziger Wurf, danach steigt die Erfolgsrate gleichmäßig. Einen Einbruch gibt es nie.
+   - Mit 600k statt 300k Schritten steigen dieselben Seeds von 62 auf 73 % (p < 0,001). Ab etwa 400k flacht die Kurve ab.
+   - 300k waren für die V2-Aufgabe also zu kurz. Diese Aufgabe ist schwerer als in V1: kalibrierte Physik, Wurf statt Fallenlassen und ein Horizont von 334 statt 273 Schritten.
+4. **Einzelne Bewertungen auf 50 Szenarien sind zu unsicher.** BC wählt seinen Checkpoint über den Validierungsfehler aus, also nicht über die festen Szenarien. Trotzdem liegt BC frisch 9 Pp. niedriger, bei zwei Seeds sogar 12–15 Pp. Bei 50 Episoden beträgt der Standardfehler etwa 7 Pp., ein Teil des Abstands kann also Zufall sein. Die RL-Werte sind über 5 Bewertungen gemittelt und weichen frisch kaum ab (−2 bis +5 Pp.). Für den Bericht gelten deshalb die frischen Zahlen mit 200 Episoden je Seed.
+5. **Wo es scheitert:**
+
+   | Methode | Phase 1 verfehlt | Phase 2 verfehlt | Gesamt-Fehlschläge |
+   |---|---|---|---|
+   | BC | 17 % | 31 % | 48 % |
+   | SAC | 14 % | 21 % | 35 % |
+   | Residual 300k | 17 % | 22 % | 39 % |
+
+   Phase 2 verfehlt heißt: König nicht in der Kiste. RL verbessert vor allem den Wurf.
+
+**Abbildungen** (in `07_queens_kiss_rl_v2/`):
+
+| Datei | Inhalt |
+|---|---|
+| `qk_v2_per_seed.png` | Verläufe je Seed |
+| `qk_v2_outcomes.png` | Ausgang je Episode |
+| `qk_v2_extra_runs.png` | 600k-Läufe und Anker-Ablation |
+| `qk_v2_fixed_vs_fresh.png` | feste gegen frische Bewertung |
+| `qk_v1_vs_v2.png` | Vergleich V1 / V2 |
+
+### Für den Roboter
+
+Die gewählten Policies und die Begründung stehen in `Queens_Kiss_Robot_Test_Protocol.md`, Abschnitt 1:
+
+| Policy | frischer Erfolg im Simulator |
+|---|---|
+| BC, Seed 2 | 60,5 % |
+| Residual 600k, Seed 4 | 76 % |
+| SAC-Anker 0,5, Seed 1 | 86 % |
+
