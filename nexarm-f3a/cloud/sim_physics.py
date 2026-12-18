@@ -74,7 +74,8 @@ def piece_parts(kind, white):
 def configure_piece(body, geom, kind, white, scale, physics):
     parts = list(piece_parts(kind, white))
     # Split total mass by approximate volume, letting MuJoCo derive COM and inertia.
-    mass = positive(physics.get("mass_g", {}).get(kind, 12), kind + " mass") / 1000
+    masses = physics.get("mass_g", {})
+    mass = positive(masses.get(body.name, masses.get(kind, 12)), kind + " mass") / 1000
     volume = sum(part[-1] for part in parts)
     for name, shape, center, size, weight in parts:
         part = geom if name == "body" else body.add_geom(

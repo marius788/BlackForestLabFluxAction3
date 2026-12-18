@@ -34,7 +34,7 @@
     </body>
     <body name="w_king_e1" pos="0.0125 -0.3375 0.01">
       <freejoint name="w_king_e1_joint" />
-      <geom name="w_king_e1_body" class="chess_piece" material="piece_white" mass="0.011" size="0.008 0.018" pos="0 0 0.018" />
+      <geom name="w_king_e1_body" class="chess_piece" material="piece_white" mass="0.0113" size="0.008 0.018" pos="0 0 0.018" />
     </body>
     <body name="w_bishop_f1" pos="0.0375 -0.3375 0.01">
       <freejoint name="w_bishop_f1_joint" />
@@ -98,7 +98,7 @@
     </body>
     <body name="b_king_e8" pos="0.0125 -0.1625 0.01">
       <freejoint name="b_king_e8_joint" />
-      <geom name="b_king_e8_body" class="chess_piece" material="piece_black" mass="0.011" size="0.008 0.018" pos="0 0 0.018" />
+      <geom name="b_king_e8_body" class="chess_piece" material="piece_black" mass="0.0113" size="0.008 0.018" pos="0 0 0.018" />
     </body>
     <body name="b_bishop_f8" pos="0.0375 -0.1625 0.01">
       <freejoint name="b_bishop_f8_joint" />

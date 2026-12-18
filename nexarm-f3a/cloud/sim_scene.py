@@ -511,7 +511,11 @@ def _align_real_chessboard(spec, board_cfg: dict, physics: dict) -> None:
                     radius = PAWN_HEAD_RADIUS_MM / 1000 * mesh_scale if kind == "pawn" else r0 * 0.95
                     g.size = [radius, h_new, 0.0]
                     g.pos = [0.0, 0.0, h_new]
-                    g.mass = max(float(g.mass), 0.012)
+                    masses = physics.get("mass_g", {})
+                    if bname in masses or kind in masses:
+                        g.mass = float(masses.get(bname, masses.get(kind))) / 1000.0
+                    else:
+                        g.mass = max(float(g.mass), 0.012)
                     g.group = 3
                     if kind == "pawn" and board_cfg.get("pawn_base"):
                         # Approximate the flared foot separately. Keep total mass and

@@ -51,7 +51,7 @@ DEFAULT_QK_DR = {
     "king_offset_m": 0.0025,
     "board_offset_m": 0.0020,
     "friction": (0.7, 1.2),
-    "mass": (0.8, 1.2),
+    "mass": (0.95, 1.05),
     "obs_latency_frames": (0, 2),
     "joint_noise_deg": 0.3,
     "start_noise_deg": 1.5,
