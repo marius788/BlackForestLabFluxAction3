@@ -350,8 +350,23 @@ class MujocoRobot:
         self.qpos = [self.model.joint(name).qposadr[0] for name in JOINTS]
         self.limits = self.model.actuator_ctrlrange.copy()  # actuators are in joint order
         self.normalizer, self.calibration_path = load_normalizer(config_path, calibration_path)
+        from sim_physics import BoardMagnetism
+
+        self.magnet = BoardMagnetism.from_config(self.model, self.camera_cfg)
         self.renderer = None
         self.frames = []
+
+    def step_physics(self, nstep: int = 1) -> None:
+        """Advance MuJoCo by ``nstep`` substeps, applying board magnetism / hinge tent when active."""
+        if self.magnet is None or not self.magnet.active:
+            if self.magnet is not None:
+                self.magnet.clear(self.data)
+            mujoco.mj_step(self.model, self.data, nstep)
+            return
+        for _ in range(nstep):
+            mujoco.mj_step1(self.model, self.data)
+            self.magnet.apply(self.model, self.data)
+            mujoco.mj_step2(self.model, self.data)
 
     def to_sim(self, values: list[float]) -> np.ndarray:
         """Model units -> radians and jaw travel, clipped to both follower calibration and MuJoCo limits."""
@@ -397,7 +412,7 @@ class MujocoRobot:
         self.data.qpos[self.qpos] = start
         self.data.qpos[self.model.joint("left_jaw_slide_joint").qposadr[0]] = start[5]
         self.data.ctrl[:] = start
-        mujoco.mj_step(self.model, self.data, self.settle_steps)
+        self.step_physics(self.settle_steps)
 
     def set_initial_pose(self, state: list[float]) -> None:
         """Initialize arm joints and actuator setpoints to Frame 0 state without disturbing pieces."""
@@ -526,7 +541,7 @@ class MujocoRobot:
         for step in range(1, self.steps + 1):
             alpha = step / self.steps
             self.data.ctrl[:] = start_ctrl + (targets - start_ctrl) * alpha
-            mujoco.mj_step(self.model, self.data)
+            self.step_physics(1)
             if on_substep is not None:
                 on_substep()
         return dict(zip(KEYS, self.from_sim(targets), strict=True))  # really commanded, after clipping

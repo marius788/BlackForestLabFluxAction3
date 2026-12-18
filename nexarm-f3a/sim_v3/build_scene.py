@@ -136,6 +136,26 @@ def place_board(spec, measured, board_config, piece_layout=None):
         pitch_xy=[pitch_x, pitch_y],
         yaw_deg=angle,
     )
+    magnet = measured.get("magnet")
+    if isinstance(magnet, dict):
+        force_n = float(number(magnet.get("force_n", 0.0), "board.magnet.force_n"))
+        decay_mm = float(number(magnet.get("decay_mm", 2.5), "board.magnet.decay_mm"))
+        max_gap_mm = float(number(magnet.get("max_gap_mm", 15.0), "board.magnet.max_gap_mm"))
+        if force_n < 0 or decay_mm <= 0 or max_gap_mm <= 0:
+            raise ValueError("board.magnet requires force_n >= 0 and positive decay_mm / max_gap_mm")
+        board_config["magnet"] = {
+            "force_n": force_n,
+            "decay_mm": decay_mm,
+            "max_gap_mm": max_gap_mm,
+        }
+    hinge_tent_deg = float(number(measured.get("hinge_tent_deg", 0.0), "board.hinge_tent_deg"))
+    if abs(hinge_tent_deg) > 10.0:
+        raise ValueError("board.hinge_tent_deg must be within +-10 deg")
+    if hinge_tent_deg != 0.0:
+        board_config["hinge_tent_deg"] = hinge_tent_deg
+    rim_lip = float(number(measured.get("rim_lip_mm", 0.0), "board.rim_lip_mm")) / 1000.0
+    if rim_lip < 0.0:
+        raise ValueError("board.rim_lip_mm must not be negative")
 
     board = spec.body("chessboard")
     board.pos = [*center, surface]
@@ -189,11 +209,39 @@ def place_board(spec, measured, board_config, piece_layout=None):
             geom.conaffinity = 0
             geom.density = 0.0
             geom.mass = 0.0
+            if rim_lip > 0.0:
+                # Piece-only (contype=4, conaffinity=2) raised rim along the outer frame border so
+                # rolling pieces catch on the frame edge like the real folding board without ever
+                # snagging the arm/jaws or touching upright pieces on edge squares.
+                inset = min(0.004, width * 0.4)
+                rim_w = max(width - inset, 0.002)
+                if edge == "west":
+                    rx, ry, rsx, rsy = -half_x - inset - rim_w / 2, 0.0, rim_w / 2, half_y + first + eighth
+                elif edge == "east":
+                    rx, ry, rsx, rsy = half_x + inset + rim_w / 2, 0.0, rim_w / 2, half_y + first + eighth
+                elif edge == "south":
+                    rx, ry, rsx, rsy = frame_cx, -half_y - inset - rim_w / 2, frame_x, rim_w / 2
+                else:
+                    rx, ry, rsx, rsy = frame_cx, half_y + inset + rim_w / 2, frame_x, rim_w / 2
+                board.add_geom(
+                    name=f"chessboard_rim_{edge}",
+                    type=mujoco.mjtGeom.mjGEOM_BOX,
+                    pos=[rx, ry, rim_lip / 2],
+                    size=[rsx, rsy, rim_lip / 2],
+                    rgba=[0.20, 0.75, 0.35, 0.45],
+                    group=3,
+                    contype=4,
+                    conaffinity=2,
+                    solref=slab.solref,
+                    solimp=slab.solimp,
+                    friction=[0.4, 0.002, 0.0001],
+                )
 
-    seam_half_y = pitch_y * (0.5 - 0.492)
+    # Real folding-board hinge runs along Y between File d and File e (local x = 0).
+    seam_half_x = pitch_x * (0.5 - 0.492)
     crease = spec.geom("chessboard_fold_crease")
     crease.pos = [0.0, 0.0, -tile_depth / 2]
-    crease.size = [half_x, min(float(crease.size[1]), seam_half_y * 0.9), tile_depth / 2]
+    crease.size = [min(float(crease.size[1]), seam_half_x * 0.9), half_y, tile_depth / 2]
     for f, file in enumerate(FILES):
         for r in range(8):
             tile = spec.geom(f"chess_square_{file}{r + 1}")

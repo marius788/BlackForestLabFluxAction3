@@ -56,7 +56,11 @@ DEFAULT_QK_DR = {
     "joint_noise_deg": 0.3,
     "start_noise_deg": 1.5,
     "brightness_jitter": 0.06,
-    "king_roll_damping": (3.0e-6, 8.0e-6),   # log-uniform, see KING_ROLL_DAMPING
+    "king_roll_damping": (2.5e-6, 8.0e-6),   # log-uniform, see KING_ROLL_DAMPING
+    # Conservative light board magnetism (N at foot contact; real board holds pieces at 90 deg).
+    "magnet_force_n": (0.10, 0.30),
+    # Folding-board d|e center-hinge tent slope (deg); real board ~0.3-0.5 deg toward h-file.
+    "hinge_tent_deg": (0.0, 0.55),
 }
 
 
@@ -521,6 +525,9 @@ class QueensKissEnv:
         m.body_mass[:] = self._mass0
         m.body_inertia[:] = self._inertia0
         m.dof_damping[self._king_rot] = KING_ROLL_DAMPING
+        if self.robot.magnet is not None:
+            self.robot.magnet.force_n = self.robot.magnet.nominal_force_n
+            self.robot.magnet.hinge_tent_deg = self.robot.magnet.nominal_hinge_tent_deg
         mujoco.mj_setConst(m, d)
         mujoco.mj_resetData(m, d)
         d.qpos[:], d.qvel[:], d.act[:], d.ctrl[:] = (a.copy() for a in self._snapshot)
@@ -542,6 +549,8 @@ class QueensKissEnv:
         friction = mass = 1.0
         latency = 0
         king_damping = KING_ROLL_DAMPING
+        magnet_force_n = self.robot.magnet.nominal_force_n if self.robot.magnet is not None else 0.0
+        hinge_tent_deg = self.robot.magnet.nominal_hinge_tent_deg if self.robot.magnet is not None else 0.0
         self._gain = 1.0
 
         if self.randomize:
@@ -567,6 +576,14 @@ class QueensKissEnv:
             lo_kd, hi_kd = self.dr["king_roll_damping"]
             king_damping = float(np.exp(self.rng.uniform(np.log(lo_kd), np.log(hi_kd))))
             m.dof_damping[self._king_rot] = king_damping
+            if self.robot.magnet is not None and "magnet_force_n" in self.dr:
+                lo_mag, hi_mag = self.dr["magnet_force_n"]
+                magnet_force_n = float(self.rng.uniform(lo_mag, hi_mag))
+                self.robot.magnet.force_n = magnet_force_n
+            if self.robot.magnet is not None and "hinge_tent_deg" in self.dr:
+                lo_tent, hi_tent = self.dr["hinge_tent_deg"]
+                hinge_tent_deg = float(self.rng.uniform(lo_tent, hi_tent))
+                self.robot.magnet.hinge_tent_deg = hinge_tent_deg
 
         if queen_offset is not None:
             q_off = np.asarray(queen_offset, dtype=float)
@@ -577,8 +594,7 @@ class QueensKissEnv:
         self._set_arm(self.cmd)
         self._shift_piece_xy(QUEEN_BODY, float(q_off[0]), float(q_off[1]))
         self._shift_piece_xy(KING_BODY, float(k_off[0]), float(k_off[1]))
-        for _ in range(40):
-            mujoco.mj_step(m, d)
+        self.robot.step_physics(40)
         d.time = 0.0
 
         self.t = 0
@@ -598,6 +614,8 @@ class QueensKissEnv:
             "mass": mass,
             "latency_frames": latency,
             "king_roll_damping": king_damping,
+            "magnet_force_n": magnet_force_n,
+            "hinge_tent_deg": hinge_tent_deg,
         }
         return self._build_obs()
 

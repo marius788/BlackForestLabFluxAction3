@@ -441,7 +441,10 @@ class SimWebController:
                         except Exception:
                             pass
 
-            mujoco.mj_step(self.robot.model, self.robot.data, 500)
+            if hasattr(self.robot, "step_physics"):
+                self.robot.step_physics(500)
+            else:
+                mujoco.mj_step(self.robot.model, self.robot.data, 500)
         elif hasattr(self.robot, "reset"):
             self.robot.reset()
 

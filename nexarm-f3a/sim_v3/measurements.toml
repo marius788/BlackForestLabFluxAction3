@@ -26,6 +26,19 @@ playing_size_mm = [288, 288]
 frame_mm = [15, 15, 15, 15]
 thickness_mm = 22
 yaw_deg = 180
+# Subtle raised outer border lip (pieces-only collision) matching the real folding board frame
+# that catches rolling pieces at the h-file / 8-rank rim.
+rim_lip_mm = 2.0
+# Conservative center-hinge tent slope (d|e fold crease, ~0.9 mm drop across the 144 mm half-board).
+# Matches real multi-second lateral rolls on e-h (ep06-ep08); RL DR sweeps 0.0..0.55 deg.
+hinge_tent_deg = 0.35
+
+[board.magnet]
+# Conservative light board magnetism (real folding board holds standing pieces at 90 deg).
+# 0.18 N (~18 g) at zero air gap decays rapidly over decay_mm = 2.5 mm; RL DR sweeps 0.10..0.30 N.
+force_n = 0.18
+decay_mm = 2.5
+max_gap_mm = 15.0
 
 [box]
 # X = 5 - 318/2 - 95 - 90/2, Y = 60 - 355 - 140/2.

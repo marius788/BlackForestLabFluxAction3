@@ -17,7 +17,7 @@ Die Grundplatte schließt mit der Tischvorderkante bei Y = +60 mm ab. Ihr linker
 
 Die Kiste beginnt 95 mm rechts vom Außenrahmen und 355 mm hinter der Tischvorderkante. Die abgesenkte Vorderwand zeigt zum Arm. Die Kollisionsflächen verwenden vorläufig die Kontaktparameter des Bretts.
 
-Über der Tischplatte liegt die Kontaktfläche des Bretts bei **22 mm**, die Oberkante der Kistenrückwand bei **75 mm**. Die weißen Stellwände sind etwa **495 mm** hoch. Ihre Positionen und Wandstärken sowie die Tischgröße sind geschätzt. Die weißen Wände dienen als optische Begrenzung. Die Montageplatte übernimmt 8 mm Dicke aus V2. Für die Kiste sind 35 mm an der Vorderkante, 3 mm Wandstärke und 4 mm Bodenstärke geschätzt.
+Über der Tischplatte liegt die Kontaktfläche des Bretts bei **22 mm**, die Oberkante der Kistenrückwand bei **75 mm**. Die weißen Stellwände sind etwa **495 mm** hoch. Ihre Positionen und Wandstärken sowie die Tischgröße sind geschätzt. Die weißen Wände dienen als optische Begrenzung. Die Montageplatte übernimmt 8 mm Dicke aus V2. Für die Kiste sind 35 mm an der Vorderkante, 3 mm Wandstärke und 4 mm Bodenstärke geschätzt. Unter `[board]` und `[board.magnet]` sind eine konservative, kurzreichweitige Magnetanziehung am Figurenfuß (`force_n = 0.18` N, Abklinglänge `2,5 mm`), das leichte Scharnier-Gefälle der `d|e`-Klappfalte (`hinge_tent_deg = 0.35°`) sowie eine figurenspezifische 2-mm-Rahmenlippe (`rim_lip_mm = 2.0`) konfiguriert.
 
 ## Im nativen MuJoCo-Viewer öffnen
 
