@@ -106,7 +106,7 @@ Beim Fine-Tuning normalisiert LeRobot mit den Quantilen des **Checkpoints**, nic
 ```
 BlackForestLabFluxAction3/               ← Repo-Root
 ├── README.md                            ← diese Datei
-├── NEXARM-SETUP.md / NexArm-Handbuch.pdf
+├── NexArm-Handbuch.pdf
 ├── assets/training/                     ← Screenshots aus echten Trainingsvideos
 ├── Schach/                              ← ♟️ MuJoCo-Schachszene (64 Felder + 32 Figuren)
 │   ├── chess_scene.xml                  ← Hauptszene (Arm, Workcell, Brett, Figuren)

@@ -5,9 +5,9 @@ measures the frame rate each camera ACTUALLY delivers and shows a live preview w
 brightness overlaid. Use it to find out whether more light (or a driver setting) brings the
 cameras to 30 fps.
 
-Usage (inside open-nexarm-shell.cmd, which starts in the finsh folder):
-    python ..\\check_cameras.py                      # cameras 0 and 2, live preview
-    python ..\\check_cameras.py 0 2 --seconds 10 --no-preview
+Usage (inside nexarm-f3a\\shell.cmd, or via nexarm-f3a\\check-cameras.cmd):
+    python tools\\check_cameras.py                      # cameras 0 and 2, live preview
+    python tools\\check_cameras.py 0 2 --seconds 10 --no-preview
 
 Preview window:
     q / Esc            quit
