@@ -342,6 +342,78 @@ def test_client_home_ignores_a_single_garbled_reply():
     assert robot.sent[-1] == START and all(abs(command[0]) < 10 for command in robot.sent)
 
 
+def test_client_home_starts_from_agreeing_reads_not_a_garbled_first_reply():
+    # Seen on the real arm (2026-12-17): the first reply after connect read shoulder_pan -87.0 and
+    # gripper 100 while the arm stood near REST; the home path started there and jerked the arm.
+    garbled = [-87.0, -33.7, -14.8, -6.4, 3.1, 100.0]
+
+    class GarbledFirstRead(DummyRobot):
+        reads = 0
+
+        def get_observation(self) -> dict:
+            self.reads += 1
+            observation = super().get_observation()
+            if self.reads == 1:
+                observation.update(zip(client.KEYS, garbled, strict=True))
+            return observation
+
+    robot = GarbledFirstRead(REST)
+    c = client.Client(robot, None, "pawn", execute=True, fps=1000.0)
+    assert c.home(START, **FAST) is None
+    first = robot.sent[0]
+    assert all(abs(a - b) < 2.0 for a, b in zip(first, REST, strict=True))  # starts where the arm is
+    assert robot.sent[-1] == START
+
+
+def test_client_home_does_not_move_when_reads_never_agree():
+    class Noisy(DummyRobot):
+        reads = 0
+
+        def get_observation(self) -> dict:
+            self.reads += 1
+            observation = super().get_observation()
+            observation["shoulder_pan.pos"] = 40.0 * (self.reads % 2)  # 0, 40, 0, 40, ...
+            return observation
+
+    robot = Noisy(REST)
+    c = client.Client(robot, None, "pawn", execute=True, fps=1000.0)
+    problem = c.home(START, **FAST)
+    assert problem is not None and problem.startswith("home not started: no stable position")
+    assert robot.sent == [] and c.last_command is None
+
+
+def test_client_home_waits_out_rejected_replies_after_connect(monkeypatch):
+    monkeypatch.setattr(client.time, "sleep", lambda seconds: None)
+
+    class SilentAtFirst(DummyRobot):
+        reads = 0
+
+        def get_observation(self) -> dict:
+            self.reads += 1
+            if self.reads <= 5:  # the bus rejected every reply: read_positions raises
+                raise TimeoutError("No position reply from NexArm")
+            return super().get_observation()
+
+    robot = SilentAtFirst(REST)
+    c = client.Client(robot, None, "pawn", execute=True, fps=1000.0)
+    assert c.home(START, **FAST) is None
+    assert robot.sent[-1] == START
+
+
+def test_client_home_reports_missing_servo_power(monkeypatch):
+    monkeypatch.setattr(client.time, "sleep", lambda seconds: None)
+
+    class NoServoPower(DummyRobot):
+        def get_observation(self) -> dict:
+            raise TimeoutError("No position reply from NexArm")
+
+    robot = NoServoPower(REST)
+    c = client.Client(robot, None, "pawn", execute=True, fps=1000.0)
+    problem = c.home(START, **FAST)
+    assert problem is not None and "servo power" in problem
+    assert robot.sent == []
+
+
 def test_client_home_reports_pose_not_reached():
     class Sagging(DummyRobot):
         def get_observation(self) -> dict:

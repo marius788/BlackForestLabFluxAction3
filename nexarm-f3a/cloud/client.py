@@ -329,6 +329,32 @@ class Client:
         observation = self.robot.get_observation()
         return [float(observation[key]) for key in KEYS]
 
+    def stable_state(
+        self, reads: int = 3, tolerance: float = 2.0, attempts: int = 40, pause: float = 0.05
+    ) -> list[float] | None:
+        """The arm's position once `reads` consecutive reads agree within `tolerance`, else None.
+
+        Right after connect the follower sometimes returns a garbled position reply whose values all
+        lie in range (2026-12-10, and on 2026-12-17 as the start of a home move: shoulder_pan -87.0
+        while the arm stood at 2.4). A single read cannot tell such a reply from the real pose.
+        Replies the bus rejects outright (TimeoutError) are waited out for up to attempts * pause;
+        without servo power every reply is rejected.
+        """
+        run: list[list[float]] = []
+        for _ in range(attempts):
+            try:
+                current = self.read_state()
+            except TimeoutError:
+                run = []
+                time.sleep(pause)
+                continue
+            if run and jump(current, run[-1], tolerance, tolerance) is not None:
+                run = []
+            run.append(current)
+            if len(run) >= reads:
+                return current
+        return None
+
     def home(
         self,
         target: list[float],
@@ -344,9 +370,19 @@ class Client:
         recorded ticks. Every tick checks that the arm follows (lag within arm_jump / gripper_jump). If
         it does not, for example because it is blocked, the arm is told to hold where it is and the move
         stops. A single garbled position reply must neither stop nor steer the arm, so a lag counts
-        only when a second read confirms it. In dry-run the move is only printed.
+        only when a second read confirms it. The path starts from a pose that several consecutive
+        reads agree on; if they never agree the arm is not moved. In dry-run the move is only printed.
         """
-        start = self.read_state()
+        start = self.stable_state()
+        if start is None:
+            problem = (
+                "home not started: no stable position from the arm "
+                "(all replies garbled or disagreeing; is the servo power on?)"
+            )
+            entry = {"to": target, "executed": False, "problem": problem}
+            self.record_plan(time=time.time(), home=entry)
+            self.log(time=time.time(), home=entry)
+            return problem
         path = home_path(start, target, arm_speed, gripper_speed, self.fps)
         seconds = len(path) / self.fps
         widest = max(

@@ -11,8 +11,9 @@ friction, mass, latency, joint noise).
     ... --policy policies/queens_kiss_v2/ablation_sac_anchor05/seed1/policy.pt --start 10 --speed 2
     ... --policy policies/queens_kiss_v2/qk_bc/seed2/policy.pt --only-failures --episodes 3
 
-Close the viewer window to stop. Mouse: left drag rotates, right drag moves, wheel zooms; double-click a
-body to select it. Each finished episode prints its result (same checks as the evaluation).
+Keys in the viewer window: Right arrow = next scenario, Left arrow = previous scenario, Up arrow = restart
+the scenario, Space = pause / resume. Close the window to stop. Mouse: left drag rotates, right drag moves,
+wheel zooms. Each finished episode prints its result (same checks as the evaluation).
 """
 
 from __future__ import annotations
@@ -47,10 +48,32 @@ def _result_line(k: int, info: dict, res: dict) -> str:
             f"failed: {info.get('failed_checks') or '-'}")
 
 
+class Keys:
+    """Key presses from the viewer window (GLFW key codes); called from the viewer thread."""
+
+    NEXT, PREV, RESTART, PAUSE = 262, 263, 265, 32      # right arrow, left arrow, up arrow, space
+
+    def __init__(self):
+        self.cmd: int | None = None
+        self.paused = False
+
+    def __call__(self, key: int) -> None:
+        if key == self.PAUSE:
+            self.paused = not self.paused
+            print("paused (space to resume)" if self.paused else "resumed", flush=True)
+        elif key in (self.NEXT, self.PREV, self.RESTART):
+            self.cmd = key
+
+    def take(self) -> int | None:
+        cmd, self.cmd = self.cmd, None
+        return cmd
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--policy", type=Path, required=True, help="policy.pt from qk_train.py (BC, SAC or residual)")
-    ap.add_argument("--episodes", type=int, default=5, help="number of scenarios to play")
+    ap.add_argument("--episodes", type=int, default=10,
+                    help="scenarios start..start+episodes-1 (with --only-failures: number of failures to show)")
     ap.add_argument("--start", type=int, default=0, help="first scenario index")
     ap.add_argument("--eval-seed", type=int, default=9000, help="9000 = fresh re-eval scenarios, 7000 = training evals")
     ap.add_argument("--speed", type=float, default=1.0, help="playback speed (1.0 = real time, 10 Hz control)")
@@ -69,15 +92,23 @@ def main() -> None:
     inner = getattr(env, "env", env)
     m, d = inner.robot.model, inner.robot.data
     step_dt = (FRAMES_PER_STEP / 30.0) / max(args.speed, 0.05)
+    keys = Keys()
 
-    def run(k: int, handle=None) -> tuple[dict, dict]:
+    def run(k: int, handle=None):
+        """Play scenario k. Returns ("done", info, res), ("key", None, None) or ("closed", None, None)."""
         inner.rng = np.random.default_rng([args.eval_seed, k])
         o, done, info = env.reset(), False, {}
         if handle is not None:
             handle.sync()
         while not done:
-            if handle is not None and not handle.is_running():
-                return {}, {}
+            if handle is not None:
+                while keys.paused and keys.cmd is None and handle.is_running():
+                    handle.sync()
+                    time.sleep(0.05)
+                if not handle.is_running():
+                    return "closed", None, None
+                if keys.cmd is not None:
+                    return "key", None, None
             t0 = time.perf_counter()
             o, _, done, info = env.step(policy.act(o, "cpu"))
             if handle is not None:
@@ -86,39 +117,63 @@ def main() -> None:
                 if rest > 0:
                     time.sleep(rest)
         res = inner.checker.result() if info.get("physics_stable", True) else {}
-        return info, res
+        return "done", info, res
 
-    print(f"{kind} policy {args.policy} | scenarios {args.start}..{args.start + args.episodes - 1} "
-          f"(eval seed {args.eval_seed}, {'no DR' if args.no_dr else 'with DR'}) | {args.speed:.1f}x", flush=True)
+    last = args.start + args.episodes - 1
+    print(f"{kind} policy {args.policy} | "
+          + (f"first {args.episodes} failures from scenario {args.start}" if args.only_failures
+             else f"scenarios {args.start}..{last}")
+          + f" (eval seed {args.eval_seed}, {'no DR' if args.no_dr else 'with DR'}) | {args.speed:.1f}x", flush=True)
     print("A CPU without GPU renders the policy's camera images at roughly real time (~35-45 s per episode).",
           flush=True)
-    results = []
+    print("Keys in the viewer window: Right = next scenario, Left = previous, Up = restart, Space = pause.",
+          flush=True)
+    results: dict[int, bool] = {}
+    failures: list[int] = []          # scenarios shown in --only-failures mode, for Left
     try:
-        with viewer.launch_passive(m, d) as handle:
+        with viewer.launch_passive(m, d, key_callback=keys) as handle:
             _set_camera(handle.cam)
-            k, shown = args.start, 0
-            while shown < args.episodes and handle.is_running():
-                if args.only_failures:
-                    info, _ = run(k)                   # headless pass to find a failure
+            k = args.start
+            while handle.is_running():
+                if args.only_failures and len(failures) >= args.episodes and k not in failures:
+                    break
+                if not args.only_failures and k > last:
+                    break
+                if args.only_failures and k not in failures:
+                    info, _ = run(k)[1:]               # headless pass to find a failure
                     if info.get("success"):
                         print(f"scenario {k:3d}: success (skipped)", flush=True)
                         k += 1
                         continue
-                info, res = run(k, handle)
-                if not info:
+                    failures.append(k)
+                state, info, res = run(k, handle)
+                if state == "closed":
                     break
-                print(_result_line(k, info, res), flush=True)
-                results.append(bool(info.get("success")))
-                shown += 1
-                k += 1
-                end = time.perf_counter() + args.pause
-                while time.perf_counter() < end and handle.is_running():
-                    handle.sync()
-                    time.sleep(0.05)
+                if state == "done":
+                    print(_result_line(k, info, res), flush=True)
+                    results[k] = bool(info.get("success"))
+                    end = time.perf_counter() + args.pause
+                    while (time.perf_counter() < end or keys.paused) and keys.cmd is None and handle.is_running():
+                        handle.sync()
+                        time.sleep(0.05)
+                cmd = keys.take()
+                if cmd == Keys.RESTART:
+                    print(f"scenario {k:3d}: restart", flush=True)
+                elif cmd == Keys.PREV:
+                    if args.only_failures:
+                        earlier = [f for f in failures if f < k]
+                        k = earlier[-1] if earlier else k
+                    else:
+                        k = max(0, k - 1)
+                    print(f"-> scenario {k}", flush=True)
+                else:
+                    if cmd == Keys.NEXT and state != "done":
+                        print(f"scenario {k:3d}: skipped", flush=True)
+                    k += 1
     finally:
         env.close()
     if results:
-        print(json.dumps({"shown": len(results), "success": int(sum(results))}), flush=True)
+        print(json.dumps({"shown": len(results), "success": int(sum(results.values()))}), flush=True)
 
 
 if __name__ == "__main__":

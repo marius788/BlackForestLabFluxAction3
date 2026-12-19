@@ -5,8 +5,8 @@ rem   hw = additionally refuse to start while another LeRobot process holds the 
 rem   calib (second argument) = additionally require both calibration files.
 
 rem ---- Edit here when Windows assigns other COM ports (Device Manager -> USB-SERIAL CH340) ----
-set "F3A_FOLLOWER_PORT=COM24"
-set "F3A_LEADER_PORT=COM25"
+set "F3A_FOLLOWER_PORT=COM17"
+set "F3A_LEADER_PORT=COM20"
 rem ---- Datasets live on Google Drive, same place as before. Calibration stays in this folder. ----
 if not defined HF_LEROBOT_HOME set "HF_LEROBOT_HOME=H:\Meine Ablage\01_STUDIUM_HKA\03_WS_26_27_Shenzhen\Reinforcement_Learning\FluxAction\lerobot"
 rem ---- Dataset name prefix (a timestamp is appended per recording session) and target size ----
