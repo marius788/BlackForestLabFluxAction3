@@ -6,7 +6,8 @@ SAC anchor ablation (job 354, BC anchor 1.0 -> 0.5 instead of 1.0 -> 0.1, output
 
 Plan and hypotheses: ../Queens_Kiss_Training_V2.md. Run from nexarm-f3a:
 
-    # 1) fetch: server outputs/rl -> outputs/rl_v2 (everything but demo/replay .npz), small JSONs -> ./data
+    # 1) fetch: server outputs/rl -> outputs/experiments/2026-12-17_qk_v2_vision_rl (everything but demo/replay
+    #    .npz; loose result files sorted into results/ and gifs/), small JSONs -> ./data
     uv run --offline --project plugin --no-sync python simulation_data/07_queens_kiss_rl_v2/make_figures.py fetch
     # 2) figures + qk_v2_results.md (matplotlib needs the online uv resolve)
     uv run --project plugin --no-sync --with matplotlib python simulation_data/07_queens_kiss_rl_v2/make_figures.py figures
@@ -30,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]                                   # nexarm-f3a
 V1_DATA = HERE.parent / "06_queens_kiss_rl" / "data"
 REMOTE_RL = "/data/keckmarius/queens_kiss/nexarm-f3a/outputs/rl"
-LOCAL_RL = REPO / "outputs" / "rl_v2"
+LOCAL_RL = REPO / "outputs" / "experiments" / "2026-12-17_qk_v2_vision_rl"
 SSH = Path(r"C:\Windows\System32\OpenSSH\ssh.exe")
 N_FRESH = 200
 MAX_STEP = 300_000            # main comparison; longer residual seeds (600k) are cut here and shown separately
@@ -58,7 +59,7 @@ def load(path: Path):
 
 # ------------------------------------------------------------------------------------------ fetch
 def fetch(host: str = "sztu-gpu") -> None:
-    """Stream the server results into outputs/rl_v2 and copy the small JSONs/images used here."""
+    """Stream the server results into LOCAL_RL and copy the small JSONs/images used here."""
     LOCAL_RL.mkdir(parents=True, exist_ok=True)
     ssh = str(SSH) if SSH.exists() else "ssh"
     remote = (f"cd {REMOTE_RL} && tar --exclude='*.npz' --exclude='online_replay*' --exclude='qk_smoke' "
@@ -68,8 +69,25 @@ def fetch(host: str = "sztu-gpu") -> None:
             tf.extractall(LOCAL_RL, filter="data")
     if proc.returncode:
         raise SystemExit(f"ssh/tar failed with exit code {proc.returncode}")
+    tidy(LOCAL_RL)
     copy_data(LOCAL_RL)
     print(f"fetched -> {LOCAL_RL}\ncopied  -> {HERE / 'data'}")
+
+
+def tidy(root: Path) -> None:
+    """Experiment-folder layout: loose top-level GIFs -> gifs/, other loose result files -> results/."""
+    for f in [p for p in root.iterdir() if p.is_file()]:
+        sub = root / ("gifs" if f.suffix == ".gif" else "results")
+        sub.mkdir(exist_ok=True)
+        f.replace(sub / f.name)           # a fresh server copy of the same result file
+
+
+def _find(src: Path, name: str) -> Path:
+    """A top-level result file: in results/ or gifs/ (experiment layout) or loose in src (server layout)."""
+    for p in (src / "results" / name, src / "gifs" / name):
+        if p.is_file():
+            return p
+    return src / name
 
 
 def copy_data(src: Path, data: Path = HERE / "data", img_dir: Path = HERE) -> None:
@@ -77,8 +95,8 @@ def copy_data(src: Path, data: Path = HERE / "data", img_dir: Path = HERE) -> No
     data.mkdir(parents=True, exist_ok=True)
     for name in ("qk_demos_vision.json", "qk_demos_residual.json", "qk_track_screen.json", "qk_results.json",
                  "qk_results.md", "qk_reeval.json", "qk_reeval.md"):
-        if (src / name).is_file():
-            shutil.copy2(src / name, data / name)
+        if _find(src, name).is_file():
+            shutil.copy2(_find(src, name), data / name)
     for family in [f"qk_{k}" for k in METHOD_NAMES] + [ABLATION]:
         for run in sorted((src / family).glob("seed*")):
             dst = data / family / run.name
@@ -95,7 +113,7 @@ def copy_data(src: Path, data: Path = HERE / "data", img_dir: Path = HERE) -> No
                 if f.is_file():
                     shutil.copy2(f, dst / f.name)
     for pattern in ("qk_learning_curves.png", "qk_bc_vs_sac_seed*.gif", "qk_bc_vs_residual_seed*.gif"):
-        for f in src.glob(pattern):
+        for f in [*src.glob(pattern), *(src / "results").glob(pattern), *(src / "gifs").glob(pattern)]:
             if not f.stem.endswith(("_bc", "_sac", "_residual")):
                 shutil.copy2(f, img_dir / f.name)
 

@@ -1,0 +1,17 @@
+{
+ "episodes": 60,
+ "success": 0.5833333333333334,
+ "lifted": 0.8166666666666667,
+ "in_box": 0.6,
+ "in_box_given_lifted": 0.7346938775510204,
+ "phase1_handover": 1.0,
+ "phase1_retries": 6,
+ "unstable": 0,
+ "ret": 16.589256810665862,
+ "measure_error_mm_median": 5.747897975513413,
+ "aborts": 0,
+ "failed_checks": {
+  "king_in_box": 24,
+  "queen_on_e5": 1
+ }
+}

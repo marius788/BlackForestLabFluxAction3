@@ -16,7 +16,7 @@ Jede Policy bekommt **10 Versuche**. Die Versuche laufen reihum: A, B, C, A, B, 
    cd nexarm-f3a
    uv run --offline --project plugin --no-sync python simulation_data/07_queens_kiss_rl_v2/make_figures.py fetch
    ```
-   Danach liegen auch alle Checkpoints unter `outputs/rl_v2/qk_<methode>/seed<k>/ckpt/`.
+   Danach liegen auch alle Checkpoints unter `outputs/experiments/2026-12-17_qk_v2_vision_rl/qk_<methode>/seed<k>/ckpt/`.
 2. Pro Methode den Seed mit der **höchsten frischen Nachevaluation** der finalen Policy nehmen. Die Werte stehen in `simulation_data/07_queens_kiss_rl_v2/data/qk_reeval.md`, Zeile „final“, Spalte „success per seed“.
    - Nicht nach dem besten Checkpoint auf den 50 festen Szenarien auswählen: Dieser Wert ist durch die Auswahl geschönt.
    - Wenn ein „best“-Checkpoint frisch deutlich besser abschneidet als „final“, darf stattdessen `ckpt/step_XXXXXX.pt` verwendet werden. Den Grund ins Protokoll schreiben.

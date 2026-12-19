@@ -1,0 +1,16 @@
+{
+ "episodes": 60,
+ "success": 0.6833333333333333,
+ "lifted": 0.8666666666666667,
+ "in_box": 0.6833333333333333,
+ "in_box_given_lifted": 0.7884615384615384,
+ "phase1_handover": 1.0,
+ "phase1_retries": 6,
+ "unstable": 0,
+ "ret": 19.224182331145432,
+ "measure_error_mm_median": 0.0,
+ "aborts": 1,
+ "failed_checks": {
+  "king_in_box": 19
+ }
+}
