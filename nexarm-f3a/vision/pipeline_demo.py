@@ -94,7 +94,8 @@ def simulate(args, save):
         nonlocal n
         if markers[stage - 1] is None:
             markers[stage - 1] = n / 10
-        save(panel(base.render.frame() if frame is None else frame, stage, detail, overlay))
+        if save is not None:
+            save(panel(base.render.frame() if frame is None else frame, stage, detail, overlay))
         n += 1
 
     try:
@@ -114,10 +115,37 @@ def simulate(args, save):
             model_prop = np.r_[prop, controller.base(e.t, e.cmd)] if policy1.prop_dim == 19 else prop
             action = policy1.act({"img": image, "prop": model_prop.astype(np.float32)}, args.device)
             command = controller.step(e.t, e.cmd, action) if policy1.prop_dim == 19 else action
-            wrist = cv2.resize(image[3:].transpose(1, 2, 0), (640, 480))
+            wrist = None
+            if save is not None:
+                wrist = np.full((480, 640, 3), (20, 28, 39), np.uint8)
+                for i, (label, view) in enumerate((("Brettkamera", image[:3]), ("Handkamera", image[3:]))):
+                    x = 88 + 272 * i
+                    wrist[146:314, x : x + 168] = cv2.resize(
+                        view.transpose(1, 2, 0), (168, 168), interpolation=cv2.INTER_NEAREST
+                    )
+                    cv2.putText(
+                        wrist,
+                        label,
+                        (x, 342),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.62,
+                        (230, 236, 246),
+                        1,
+                        cv2.LINE_AA,
+                    )
+                cv2.putText(
+                    wrist,
+                    "Eingabe Modell 1 | jeweils 84 x 84",
+                    (88, 110),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.70,
+                    (230, 236, 246),
+                    1,
+                    cv2.LINE_AA,
+                )
             record(
                 1,
-                f"Modell 1  |  Track {track}  |  {e.t / 10:.1f} s  |  Ansicht rechts: Handkamera",
+                f"Modell 1  |  Track {track}  |  {e.t / 10:.1f} s  |  Rechts: beide Modelleingaben",
                 overlay=wrist,
             )
             prop, _, done, info = e.step(command)
@@ -149,7 +177,10 @@ def simulate(args, save):
             obs, _, done, info = env.step(policy2.act(obs[:ACTOR_DIM]))
         last_overlay = None
         for t, frame, pose, ms in base.provider.observations:
-            last_overlay = draw(frame, "Multi48", pose, base.provider.provider.cam, ms, None, None, "MuJoCo")
+            if save is not None:
+                last_overlay = draw(
+                    frame, "Multi48", pose, base.provider.provider.cam, ms, None, None, "MuJoCo"
+                )
             record(
                 2,
                 f"Fuss blau  |  Schaft gelb  |  Krone rosa  |  Backenrichtung tuerkis  |  Bildzeit {t:.1f} s",

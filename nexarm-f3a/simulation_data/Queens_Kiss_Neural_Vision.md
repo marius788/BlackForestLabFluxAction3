@@ -154,6 +154,13 @@ python -m vision.pipeline_demo outputs/visualisierung_v2 \
   --model1 "$MODEL1" --model2 "$MODEL2" --weights "$MULTI" --scenario 0 --wait-steps 12
 ```
 
+Die Live-Variante berechnet neue Episoden und zeigt jeden Schritt direkt an. Die beiden 84 × 84-Eingaben von Modell 1 erscheinen als kleine quadratische Bilder neben der nativen Brettansicht. Die Leertaste pausiert. Esc beendet die Serie nach dem aktuellen Bild. Vollständige Einzelversuche werden sofort in `trials.jsonl` geschrieben, die Summe der bis dahin abgeschlossenen Versuche in `summary.json`. Seed und Szenarionummer bestimmen den jeweiligen Zufallsstrom.
+
+```bash
+python -m vision.live_trials outputs/live_trials_v2 \
+  --model1 "$MODEL1" --model2 "$MODEL2" --weights "$MULTI" --episodes 10 --seed 2894606731
+```
+
 ## Pseudo-Labels aus vorhandenen Videos
 
 `vision.pseudo` prüft nur den Trainingssplit der Hauptsession. Sie verlangt eine passende Brettkalibrierung, plausible Schaftgeometrie und konsistente Punkte bei kleiner Bildverschiebung sowie in verschiedenen Frames derselben Episode. Mit dem 20.000-Bilder-Checkpoint blieben null von 240 Kandidaten. Mit dem Replay-Checkpoint blieben zwei Bilder aus einer Episode. Auf dieser Basis wurde kein reales Fine-Tuning gestartet.

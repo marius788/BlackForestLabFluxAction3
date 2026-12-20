@@ -202,3 +202,21 @@ def test_pseudo_labels_are_opt_in_and_train_only(tmp_path):
     manifest.write_text(json.dumps(dict(row, split="test")))
     with pytest.raises(ValueError, match="training"):
         list(records([tmp_path], allow_pseudo=True))
+
+
+def test_live_batch_counts_rejections_separately():
+    from vision.live_trials import summary
+
+    rows = [
+        {"phase1": True, "measured": True, "lifted": True, "success": False, "abort": ""},
+        {"phase1": True, "measured": False, "success": False, "abort": "uncertain"},
+        {"phase1": False, "measured": False, "success": False, "abort": "phase1_failed"},
+    ]
+    assert summary(rows) == {
+        "trials": 3,
+        "phase1": 2,
+        "released": 1,
+        "lifted": 1,
+        "success": 0,
+        "rejections": {"uncertain": 1, "phase1_failed": 1},
+    }
