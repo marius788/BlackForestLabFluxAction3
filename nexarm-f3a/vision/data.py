@@ -15,7 +15,7 @@ def read_jsonl(path):
             yield json.loads(line)
 
 
-def records(roots, pending=False):
+def records(roots, pending=False, allow_pseudo=False):
     groups, images = {}, set()
     for root in map(Path, roots):
         edits = root / "annotations.jsonl"
@@ -30,6 +30,12 @@ def records(roots, pending=False):
             images.add(identity)
             r["root"] = str(root)
             if r["source"] == "real":
+                if r.get("origin") == "pseudo":
+                    if r["split"] != "train":
+                        raise ValueError("pseudo-labels can only be used for training")
+                    if allow_pseudo:
+                        yield r
+                    continue
                 ann = labels.get(r["image"])
                 if ann:
                     r.update(ann)

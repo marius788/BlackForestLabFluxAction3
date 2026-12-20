@@ -30,6 +30,8 @@ class Render:
         self.r = mj.Renderer(m, c.src_h, c.src_w)
 
     def update(self):
+        model = self.robot.model
+        model.cam_fovy[model.camera("scene").id] = self.cam.src_fovy
         self.r.update_scene(self.robot.data, camera="scene")
         self.view.apply(self.r.scene)
 

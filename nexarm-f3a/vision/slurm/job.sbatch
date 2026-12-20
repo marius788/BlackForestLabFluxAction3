@@ -15,6 +15,6 @@ export OMP_NUM_THREADS=2
 module=$1
 shift
 case "$module" in
-  synthetic|train|evaluate|handover) "$PY" -m "vision.$module" "$@" ;;
+  synthetic|train|evaluate|handover|pipeline_demo) "$PY" -m "vision.$module" "$@" ;;
   *) exit 2 ;;
 esac

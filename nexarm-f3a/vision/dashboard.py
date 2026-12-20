@@ -12,7 +12,7 @@ from .geometry import BOARD, SceneCamera, params
 from .inference import NeuralPoseProvider, OpenCVPoseProvider, grid_residual
 
 
-def draw(rgb, name, p, cam, ms, fps, err):
+def draw(rgb, name, p, cam, ms, fps, err, mode="DRY RUN"):
     image = rgb.copy()
     h = BOARD["surface_z"]
     for i in range(-4, 5):
@@ -43,9 +43,14 @@ def draw(rgb, name, p, cam, ms, fps, err):
     )
     cv2.rectangle(image, (0, 0), (639, 479), color, 3)
     image[:88] = image[:88] // 5
+    timing = f"{ms:.1f} ms"
+    if fps is not None:
+        timing += f"   {fps:.1f} FPS"
+    if err is not None:
+        timing += f"   grid {err:.1f}px"
     lines = [
         f"{name} | {p.state}  {p.confidence:.2f} | {p.rejection_reason or 'STABLE / VALID'}",
-        f"{ms:.1f} ms   {fps:.1f} FPS   grid {err:.1f}px   DRY RUN",
+        f"{timing}   {mode}",
     ]
     if p.grasp_xyz_m:
         x, y, z = np.array(p.grasp_xyz_m) * 1000

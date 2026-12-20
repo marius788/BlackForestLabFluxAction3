@@ -160,6 +160,7 @@ def run(root, weights=None, split=None, active=False, first_per_episode=False):
         win.bind(str(j + 1), lambda e, k=j: select(k))
     if weights:
         tk.Button(controls, text="Vorschlag", command=suggest).pack(side="left")
+        win.bind("v", lambda e: suggest())
     tk.Button(controls, text="Speichern + weiter", command=save).pack(side="left")
     canvas.bind("<Button-1>", lambda e: mark(e.x / scale - 0.5, e.y / scale - 0.5))
     canvas.bind("<Button-3>", magnify)

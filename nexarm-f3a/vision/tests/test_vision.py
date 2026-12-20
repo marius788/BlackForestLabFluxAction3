@@ -191,3 +191,14 @@ def test_measurement_never_falls_back():
 
     assert FramesProvider(SimpleNamespace(), []).measure(b) is None
     assert b.abort_reason == "missing_frames"
+
+
+def test_pseudo_labels_are_opt_in_and_train_only(tmp_path):
+    row = {"source": "real", "origin": "pseudo", "image": "a.png", "group": "ep0", "frame": 3}
+    manifest = tmp_path / "frames.jsonl"
+    manifest.write_text(json.dumps(dict(row, split="train")))
+    assert not list(records([tmp_path]))
+    assert len(list(records([tmp_path], allow_pseudo=True))) == 1
+    manifest.write_text(json.dumps(dict(row, split="test")))
+    with pytest.raises(ValueError, match="training"):
+        list(records([tmp_path], allow_pseudo=True))

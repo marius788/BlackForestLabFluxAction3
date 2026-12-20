@@ -142,3 +142,20 @@ Der erste DINOv2-Smoke-Test 465 erreichte das Slurm-Zeitlimit beim Download der 
 Der lokale Testlauf umfasste 62 Tests für Geometrie, Daten, Wahrnehmung und die vorherigen Queens-Kiss-Funktionen. Der klassische Vergleich benötigt die bestehenden Tools `qk_king_measure.py` und `qk_scene_probe.py`. Der Simulatorvergleich importiert den jeweiligen Entwicklungsstand von `qk_phase2_env.py`. Der neuronale Kamerapfad und der LeRobot-Loader kommen ohne diese lokalen Arbeitskopien aus.
 
 Das echte Fine-Tuning und der Vergleich real-only, synthetic-only, gemischt und pretrain–fine-tune benötigen die unabhängigen Annotationen. Für die Abnahme fehlen vermessene Griffreferenzen, kontinuierliche Negativsequenzen und ein motorloser Versuch mit der angeschlossenen Brettkamera. Priorität haben Fehler bei niedriger Konfidenz, Abdeckung der Schaftachse bei Verdeckung, stabilere Zeitfenster und das passende Kameraprofil. Modell 2 behält bis dahin die bestehende Einsatzkonfiguration.
+
+## Drei Stufen im Simulationsvideo
+
+`vision.pipeline_demo` erzeugt eine MP4 und eine lokale HTML-Ansicht mit Sprungmarken. Links läuft die Brettkamera. Rechts erscheint erst das Handkamerabild von Modell 1, dann die aktuelle Messung und schließlich die zuletzt freigegebene Pose. Die Simulation entscheidet anhand ihres Aufgabenprüfers über die erfolgreiche Ablage der Dame. Die Königsmessung nutzt die gepufferten 640 × 480-Bilder. Die wahre MuJoCo-Königspose wird erst für die Fehlerauswertung gelesen.
+
+In `outputs/demo_success` liegt ein tatsächlich erfolgreicher Durchlauf aus Job 535, Szenario 0, mit Modell 1 aus V2 Residual-SAC Seed 4, Modell 2 aus Residual-SAC Seed 0 und dem Multi48-Replay-Checkpoint. Die gemessene Pose wich um 1,60 mm und 1,92° von der MuJoCo-Referenz ab. Die Kameraansicht beginnt bei 9,6 s, Modell 2 bei 11,6 s. `outputs/demo_rejected` zeigt einen Abbruch vor der Greifplanung aufgrund zu hoher Messunsicherheit. Der Durchlauf unter `outputs/demo01` hebt den König mit freigegebener Pose an und verfehlt die Kiste. Über die neun Szenarien des Demonstrationsarrays gab es fünf Erfolge und vier Ablehnungen der Messung. Die Folge dient der Funktionsdemonstration.
+
+```bash
+python -m vision.pipeline_demo outputs/visualisierung_v2 \
+  --model1 "$MODEL1" --model2 "$MODEL2" --weights "$MULTI" --scenario 0 --wait-steps 12
+```
+
+## Pseudo-Labels aus vorhandenen Videos
+
+`vision.pseudo` prüft nur den Trainingssplit der Hauptsession. Sie verlangt eine passende Brettkalibrierung, plausible Schaftgeometrie und konsistente Punkte bei kleiner Bildverschiebung sowie in verschiedenen Frames derselben Episode. Mit dem 20.000-Bilder-Checkpoint blieben null von 240 Kandidaten. Mit dem Replay-Checkpoint blieben zwei Bilder aus einer Episode. Auf dieser Basis wurde kein reales Fine-Tuning gestartet.
+
+`vision/review-proposals.cmd` öffnet die 40 vorbereiteten Trainingsbilder mit dem Replay-Modell. Taste V lädt den Vorschlag. Ein Klick korrigiert einen Punkt und Enter speichert. Pseudo-Labels werden ausschließlich über `vision.train --allow-pseudo` zugelassen, und nur im Training. Die geprüften Trainingslabels und die separaten Validierungsbilder können anschließend per `--init` zur Anpassung des 20.000-Bilder-Checkpoints verwendet werden.

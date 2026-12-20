@@ -17,7 +17,7 @@ from .models import KingNet, decode, loss
 def train(a):
     if not np.isfinite(a.real_weight) or a.real_weight <= 0:
         raise ValueError("real_weight must be positive and finite")
-    rows = [r for r in records(a.data) if r["split"] in ("train", "val")]
+    rows = [r for r in records(a.data, allow_pseudo=a.allow_pseudo) if r["split"] in ("train", "val")]
     train_set = Frames([r for r in rows if r["split"] == "train"], not a.no_aug)
     val = Frames([r for r in rows if r["split"] == "val" and (not a.real_val or r["source"] == "real")])
     if not len(train_set) or not len(val):
@@ -68,6 +68,8 @@ def train(a):
                     raise ValueError(f"resume mismatch: {k}")
             if ck["config"].get("real_weight", 1.0) != a.real_weight:
                 raise ValueError("resume mismatch: real_weight")
+            if ck["config"].get("allow_pseudo", False) != a.allow_pseudo:
+                raise ValueError("resume mismatch: allow_pseudo")
             start, best, patience = ck["epoch"] + 1, ck["best"], ck["patience"]
             optimizer.load_state_dict(ck["optimizer"])
             scheduler.load_state_dict(ck["scheduler"])
@@ -173,6 +175,9 @@ if __name__ == "__main__":
     p.add_argument("--no-aug", action="store_true")
     p.add_argument("--no-amp", action="store_true")
     p.add_argument("--real-val", action="store_true")
+    p.add_argument(
+        "--allow-pseudo", action="store_true", help="Include explicit training-only pseudo-label manifests"
+    )
     p.add_argument(
         "--real-weight", type=float, default=1.0, help="Relative sampling weight of labelled real frames"
     )
