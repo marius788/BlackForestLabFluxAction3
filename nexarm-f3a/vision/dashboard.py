@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from time import perf_counter
 
@@ -65,7 +66,9 @@ def draw(rgb, name, p, cam, ms, fps, err, mode="DRY RUN"):
 
 def frames(src):
     if src.isdecimal():
-        cap = cv2.VideoCapture(int(src))
+        # DirectShow numbers the cameras like LeRobot and config/inference.yaml (0 = board camera);
+        # the default Media Foundation order on Windows put the laptop's front camera at 0.
+        cap = cv2.VideoCapture(int(src), cv2.CAP_DSHOW) if sys.platform == "win32" else cv2.VideoCapture(int(src))
         try:
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)

@@ -40,6 +40,7 @@ decide explicitly, e.g. --joint-map for the base checkpoint on the NexArm. /heal
 import argparse
 import base64
 import io
+import json
 import sys
 import threading
 import time
@@ -243,6 +244,68 @@ class QKVisionModel:
             raise HTTPException(422, str(exc)) from exc
 
 
+class QKPipelineModel:
+    """Queens Kiss in three stages (rl/qk_pipeline.py): model 1 (--qk-policy) -> board-camera King
+    measurement (Multi48, --qk-vision-weights / --qk-calibration) -> model 2 (--qk-model2).
+
+    Needs the scene camera at native 640x480 (client --scene-size 640x480). Episode state as in
+    QKVisionModel: a request with a single frame or a new task starts a new episode. Every stage
+    event is printed and appended to outputs/qk_pipeline_events.jsonl.
+    """
+
+    n_obs_steps = 1
+    n_action_steps = 3
+
+    def __init__(self, model1: Path, model2: Path, weights: Path, calibration: Path, wait_steps: int = 12,
+                 grid_max_px: float = 3.0, max_bursts: int = 8, log_path: Path | None = None, park=None):
+        if str(RL_DIR) not in sys.path:
+            sys.path.insert(0, str(RL_DIR))
+        from qk_pipeline import QKPipelineRunner
+
+        self.runner = QKPipelineRunner(model1, model2, weights, calibration, wait_steps=wait_steps,
+                                       max_bursts=max_bursts, grid_max_px=grid_max_px, park=park)
+        park_text = "off" if park is None else ",".join(f"{v:.1f}" for v in park)
+        self.name = (f"qk pipeline: model 1 {Path(model1).parent.name}/{Path(model1).name}, "
+                     f"vision {Path(weights).name}, model 2 {Path(model2).parent.name}/{Path(model2).name}, "
+                     f"park {park_text} (cpu)")
+        self.task: str | None = None
+        self.log_path = log_path
+        self.episode = 0
+        self._logged = 0
+
+    def predict(self, request: PredictRequest) -> list[list[float]]:
+        frame = request.frames[-1]
+        # The client's first plan carries a single frame (with --history 2 every later one carries two).
+        if len(request.frames) == 1 or request.task != self.task or not self.runner.started:
+            self._new_episode(request.task, frame.state)
+        try:
+            commands = self.runner.step(
+                frame.state, decode_image_uint8(frame.image_scene), decode_image_uint8(frame.image_wrist)
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        finally:
+            self._flush_events()
+        return commands
+
+    def _new_episode(self, task: str, state) -> None:
+        self.runner.reset(state)
+        self.task = task
+        self.episode += 1
+        self._logged = 0
+        print(f"qk pipeline episode {self.episode}: start {[round(v, 1) for v in state]}", flush=True)
+
+    def _flush_events(self) -> None:
+        events = self.runner.events[self._logged:]
+        self._logged = len(self.runner.events)
+        if self.log_path is None or not events:
+            return
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.log_path.open("a", encoding="utf-8") as stream:
+            for event in events:
+                stream.write(json.dumps({"time": time.time(), "episode": self.episode, **event}) + "\n")
+
+
 BASE_FRAME_HELP = (
     "the base SO-101 checkpoint needs an explicit joint frame: --joint-map so101_mapping.json "
     "(SO-101 frame, right for the NexArm with config/so101_mapping.json) or --no-joint-map (raw robot "
@@ -405,6 +468,43 @@ def main():
         type=Path,
         help="Queens Kiss vision policy from rl/qk_train.py (.pt), robot frame, CPU, scene + wrist images",
     )
+    parser.add_argument(
+        "--qk-model2",
+        type=Path,
+        help="three-stage Queens Kiss (rl/qk_pipeline.py): model 2 (.pt from rl/qk_phase2_train.py); "
+        "--qk-policy is then model 1. The client needs --scene-size 640x480",
+    )
+    parser.add_argument(
+        "--qk-vision-weights",
+        type=Path,
+        default=Path("outputs/vision/adapted.pt"),
+        help="with --qk-model2: Multi48 King pose weights (default outputs/vision/adapted.pt)",
+    )
+    parser.add_argument(
+        "--qk-calibration",
+        type=Path,
+        default=Path("vision/configs/scene_20261216_ep03.json"),
+        help="with --qk-model2: board camera profile (default vision/configs/scene_20261216_ep03.json)",
+    )
+    parser.add_argument(
+        "--qk-wait-steps", type=int, default=12, help="with --qk-model2: 10 Hz settle steps before measuring"
+    )
+    parser.add_argument(
+        "--qk-grid-max",
+        type=float,
+        default=3.0,
+        help="with --qk-model2: max board-grid residual in px; above it the camera counts as moved",
+    )
+    parser.add_argument(
+        "--qk-max-bursts", type=int, default=8, help="with --qk-model2: measurement bursts before giving up"
+    )
+    parser.add_argument(
+        "--qk-park",
+        default="start",
+        help="with --qk-model2: arm pose for the King measurement, out of the camera's view of the board: "
+        "'start' (start_pose of config/joint_limits_qk.json, default), 'off' (measure above e5) or "
+        "'pan,lift,elbow,wrist_flex,wrist_roll' in degrees",
+    )
     parser.add_argument("--text-encoder-on-cpu", action="store_true")
     parser.add_argument(
         "--compile",
@@ -439,6 +539,27 @@ def main():
         parser.error("--warmup-runs must be >= 0")
     if args.rl_policy is not None and args.qk_policy is not None:
         parser.error("--rl-policy and --qk-policy are mutually exclusive")
+    if args.qk_model2 is not None:
+        if args.qk_policy is None:
+            parser.error("--qk-model2 needs --qk-policy (model 1)")
+        for flag, path in (("--qk-model2", args.qk_model2), ("--qk-vision-weights", args.qk_vision_weights),
+                           ("--qk-calibration", args.qk_calibration)):
+            if not path.is_file():
+                parser.error(f"{flag}: {path} not found")
+        if args.qk_park == "off":
+            args.qk_park = None
+        elif args.qk_park == "start":
+            limits = json.loads(Path("config/joint_limits_qk.json").read_text(encoding="utf-8"))
+            start = limits["start_pose"]
+            args.qk_park = [float(start[k]) for k in ("shoulder_pan", "shoulder_lift", "elbow_flex",
+                                                        "wrist_flex", "wrist_roll")]
+        else:
+            try:
+                args.qk_park = [float(v) for v in args.qk_park.split(",")]
+            except ValueError:
+                parser.error("--qk-park: 'start', 'off' or five comma-separated degrees")
+            if len(args.qk_park) != 5:
+                parser.error("--qk-park: five joint angles (pan, lift, elbow, wrist_flex, wrist_roll)")
     for flag, path in (("--rl-policy", args.rl_policy), ("--qk-policy", args.qk_policy)):
         if path is None:
             continue
@@ -467,6 +588,12 @@ def main():
     def base_model():
         if args.rl_policy is not None:
             return RLStateModel(args.rl_policy)
+        if args.qk_policy is not None and args.qk_model2 is not None:
+            return QKPipelineModel(
+                args.qk_policy, args.qk_model2, args.qk_vision_weights, args.qk_calibration,
+                wait_steps=args.qk_wait_steps, grid_max_px=args.qk_grid_max, max_bursts=args.qk_max_bursts,
+                log_path=Path("outputs/qk_pipeline_events.jsonl"), park=args.qk_park,
+            )
         if args.qk_policy is not None:
             return QKVisionModel(args.qk_policy)
         if args.mock_sweep:

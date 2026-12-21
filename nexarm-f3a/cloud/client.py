@@ -45,9 +45,11 @@ KEYS = [f"{name}.pos" for name in JOINT_NAMES]  # arm joints in degrees, gripper
 HISTORY = 8  # consecutive control ticks the SO-101 checkpoint is conditioned on (n_obs_steps)
 
 
-def encode_image(rgb: np.ndarray, quality: int = 90) -> str:
-    """Squash to 256x256 (what the model uses anyway) and encode as base64 JPEG."""
-    small = cv2.resize(rgb, (256, 256), interpolation=cv2.INTER_AREA)
+def encode_image(rgb: np.ndarray, quality: int = 90, size: tuple[int, int] | None = (256, 256)) -> str:
+    """Squash to `size` (default 256x256, what the model uses anyway; None = native) and encode as base64 JPEG."""
+    small = rgb if size is None or tuple(rgb.shape[1::-1]) == tuple(size) else cv2.resize(
+        rgb, tuple(size), interpolation=cv2.INTER_AREA
+    )
     ok, jpeg = cv2.imencode(".jpg", small[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, quality])  # OpenCV wants BGR
     if not ok:
         raise ValueError("JPEG encoding failed")
@@ -254,6 +256,8 @@ class Client:
         chunk_arm_span: float = 45.0,
         chunk_gripper_span: float = 60.0,
         jpeg_quality: int = 90,
+        scene_size: tuple[int, int] | None = (256, 256),
+        history: int = HISTORY,
         log_path: Path | None = None,
         record_dir: Path | None = None,
         joint_limits: dict[str, tuple[float, float]] | None = None,
@@ -265,8 +269,9 @@ class Client:
         self.step_arm_jump, self.step_gripper_jump = step_arm_jump, step_gripper_jump
         self.chunk_arm_span, self.chunk_gripper_span = chunk_arm_span, chunk_gripper_span
         self.jpeg_quality = jpeg_quality
+        self.scene_size = scene_size  # the 3-stage Queens Kiss server measures the King on native 640x480
         self.log_path = log_path
-        self.frames = collections.deque(maxlen=HISTORY)  # the newest ticks, oldest first
+        self.frames = collections.deque(maxlen=history)  # the newest ticks, oldest first
         self.last_command = None  # what was really sent to the arm; stays None in dry-run
         # Optional run recording: every tick's camera images (exactly the JPEGs the model gets),
         # arm state and the full plans. Ticks are buffered in memory while the arm moves and only
@@ -274,7 +279,7 @@ class Client:
         self.record_dir = record_dir
         self.tick = 0
         self.plan = 0  # plan whose commands are being sent; 0 before the first plan
-        self.frame_ticks = collections.deque(maxlen=HISTORY)  # tick numbers of self.frames
+        self.frame_ticks = collections.deque(maxlen=history)  # tick numbers of self.frames
         self.pending_ticks: list[dict] = []
         self.previous_images: dict[str, str] = {}
         if record_dir is not None:
@@ -285,7 +290,7 @@ class Client:
         observation = self.robot.get_observation()
         state = [float(observation[key]) for key in KEYS]
         frame = {
-            "image_scene": encode_image(observation["scene"], self.jpeg_quality),
+            "image_scene": encode_image(observation["scene"], self.jpeg_quality, self.scene_size),
             "image_wrist": encode_image(observation["wrist"], self.jpeg_quality),
             "state": state,
             "last_command": self.last_command,
@@ -611,6 +616,17 @@ def main():
         default=60.0,
         help="max gripper excursion from measured state across a chunk, 0 disables (default 60)",
     )
+    parser.add_argument(
+        "--scene-size",
+        default="256x256",
+        help="WxH the scene image is sent at, or 'native' (the 3-stage Queens Kiss server needs 640x480)",
+    )
+    parser.add_argument(
+        "--history",
+        type=int,
+        default=HISTORY,
+        help=f"ticks sent per plan (default {HISTORY}); 2 is enough for the rl/ and Queens Kiss models",
+    )
     parser.add_argument("--log", type=Path, default=Path("outputs/cloud_client.jsonl"))
     parser.add_argument(
         "--record-dir",
@@ -650,6 +666,17 @@ def main():
         help="peak gripper speed of --home in percent points/s (default 30)",
     )
     args = parser.parse_args()
+    if args.scene_size == "native":
+        scene_size = None
+    else:
+        try:
+            scene_size = tuple(int(v) for v in args.scene_size.lower().split("x"))
+        except ValueError:
+            scene_size = ()
+        if len(scene_size) != 2 or min(scene_size) <= 0:
+            parser.error("--scene-size must be WxH (e.g. 640x480) or 'native'")
+    if args.history < 1:
+        parser.error("--history must be >= 1")
     if args.home_pose and not args.home:
         parser.error("--home-pose needs --home")
     if args.home_speed <= 0 or args.home_gripper_speed <= 0:
@@ -719,6 +746,8 @@ def main():
         step_gripper_jump=args.step_gripper_jump,
         chunk_arm_span=args.chunk_arm_span,
         chunk_gripper_span=args.chunk_gripper_span,
+        scene_size=scene_size,
+        history=args.history,
         log_path=args.log,
         record_dir=record_dir,
         joint_limits=joint_limits,
