@@ -36,7 +36,8 @@ def resize_84(rgb: np.ndarray) -> np.ndarray:
 
 
 class QKVisionPolicyRunner:
-    def __init__(self, policy_path: Path, task_file: Path = QK_TASK_FILE, device: str = "cpu"):
+    def __init__(self, policy_path: Path, task_file: Path = QK_TASK_FILE, device: str = "cpu",
+                 push_steps: tuple[int, int] | None = None):
         from qk_vision_models import load_policy
 
         self.policy = load_policy(Path(policy_path), device)
@@ -58,7 +59,9 @@ class QKVisionPolicyRunner:
             from qk_residual_env import QKResidualController
 
             self.ctrl = QKResidualController(QKTracks(), self.max_delta, self.low, self.high,
-                                             self.policy.meta.get("track_ids"))
+                                             self.policy.meta.get("track_ids"), push_steps=push_steps)
+        elif push_steps is not None:
+            raise ValueError("push_steps needs a residual policy (there is no recorded track to return to)")
         expected = 13 + (6 if self.residual else 0)
         if self.policy.prop_dim != expected or tuple(self.policy.img_shape) != (6, 84, 84):
             raise ValueError(f"{policy_path}: a {self.kind} policy should read (6, 84, 84) + {expected} values, "

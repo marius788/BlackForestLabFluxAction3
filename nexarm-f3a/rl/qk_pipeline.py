@@ -52,7 +52,8 @@ PARK_TIMEOUT_STEPS = 40        # 10 Hz steps after the move without arriving -> 
 
 class QKPipelineRunner:
     def __init__(self, model1: Path, model2: Path, weights: Path, calibration: Path, wait_steps: int = 12,
-                 max_bursts: int = 8, grid_max_px: float = 3.0, device: str = "cpu", park=None):
+                 max_bursts: int = 8, grid_max_px: float = 3.0, device: str = "cpu", park=None,
+                 push_steps: tuple[int, int] | None = None):
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
         import mujoco
@@ -67,7 +68,7 @@ class QKPipelineRunner:
         self._mujoco = mujoco
         self._grid_residual = grid_residual
         self.stages = STAGES
-        self.m1 = QKVisionPolicyRunner(Path(model1), device=device)
+        self.m1 = QKVisionPolicyRunner(Path(model1), device=device, push_steps=push_steps)
         self.policy2 = load_policy(Path(model2))
         if self.policy2.obs_dim != ACTOR_DIM:
             raise ValueError(f"{model2}: expected the {ACTOR_DIM}-D phase-2 actor, got {self.policy2.obs_dim}")

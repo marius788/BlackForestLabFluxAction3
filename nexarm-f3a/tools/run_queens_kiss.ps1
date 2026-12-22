@@ -4,6 +4,7 @@ param(
     [string]$QkVisionWeights = "outputs/vision/mixed_b_e001.pt",
     [string]$QkCalibration = "outputs/vision/scene_20261221_1825_empty.json",
     [string]$QkPark = "start",
+    [string]$QkPushSteps = "off",
     [string]$ServerUrl = "http://127.0.0.1:8000",
     [string]$Task = "Queens Kiss",
     [string]$JointLimits = "config\joint_limits_qk.json",
@@ -95,7 +96,8 @@ if ($null -ne $health -and $health.status -eq "ready") {
             "--qk-model2 " + (Quote-PsSingle $QkModel2) + " " +
             "--qk-vision-weights " + (Quote-PsSingle $QkVisionWeights) + " " +
             "--qk-calibration " + (Quote-PsSingle $QkCalibration) + " " +
-            "--qk-park " + (Quote-PsSingle $QkPark)
+            "--qk-park " + (Quote-PsSingle $QkPark) + " " +
+            "--qk-push-steps " + (Quote-PsSingle $QkPushSteps)
     ) -join "; "
 
     Start-Process -FilePath "powershell.exe" -WorkingDirectory $RootDir -ArgumentList @(

@@ -216,6 +216,30 @@ def test_residual_zero_follows_track_in_phase1():
     assert c.is_phase2(c.split)
 
 
+def test_push_steps_drop_only_the_arm_residual_inside_the_window():
+    from qk_residual_env import QKResidualController
+
+    def run(push_steps, residual):
+        c = QKResidualController(FakeTracks(), MD, LOW, HIGH, push_steps=push_steps)
+        c.reset(np.zeros(6), np.ones(6))
+        cmd, out = np.zeros(6), []
+        for t in range(c.split):
+            cmd = np.clip(cmd + c.step(t, cmd, residual) * MD, LOW, HIGH)
+            out.append((cmd.copy(), c.ref.copy()))
+        return out
+
+    r = np.full(6, 0.5)
+    trained, low = run(None, r), run((5, 9), r)
+    for t in range(5):
+        assert np.array_equal(trained[t][0], low[t][0])        # unchanged before the window
+    assert np.allclose(low[8][0][:5], low[8][1][:5])           # arm back on the recorded track
+    assert not np.allclose(trained[8][0][:5], trained[8][1][:5])
+    assert all(np.isclose(a[0][5], b[0][5]) for a, b in zip(trained, low))   # gripper residual kept
+    assert not np.allclose(low[-1][0][:5], low[-1][1][:5])     # residual active again afterwards
+    with pytest.raises(ValueError):
+        QKResidualController(FakeTracks(), MD, LOW, HIGH, push_steps=(9, 5))
+
+
 def test_residual_band_phase1_and_phase2():
     c = _ctrl()
     cmd = np.zeros(6)

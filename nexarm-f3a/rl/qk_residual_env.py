@@ -20,6 +20,11 @@ phase 2 the reference's own step (feed-forward). A feedback base saturates at +-
 one max_delta off the recorded track, and with step_scale 1.0 the residual could then only stop the
 arm, never move it further towards the King. The band still ties the arm to the moving reference,
 which heads for the red box.
+
+push_steps=(a, b) (default None = as trained): in control steps a <= t < b the residual of the five arm
+joints is ignored, so the arm returns to the recorded track for the knock-over. The trained residual
+lifts that push by 7-12 mm and the Queen then only grazes the King on the real arm (2026-12-22). The
+gripper keeps its residual, the grip on the Queen does not change.
 """
 
 from __future__ import annotations
@@ -36,13 +41,20 @@ class QKResidualController:
     """Base action, reference trajectory and residual band for one episode (robot frame, degrees)."""
 
     def __init__(self, tracks: QKTracks, max_delta, low, high, track_ids=None,
-                 phase1=PHASE1, phase2=PHASE2, release_hold: int = QKScriptedExpert.RELEASE_HOLD):
+                 phase1=PHASE1, phase2=PHASE2, release_hold: int = QKScriptedExpert.RELEASE_HOLD,
+                 push_steps: tuple[int, int] | None = None):
         self.tracks = tracks
         self.max_delta = np.asarray(max_delta, dtype=float)
         self.low, self.high = np.asarray(low, dtype=float), np.asarray(high, dtype=float)
         self.track_ids = list(range(len(tracks))) if track_ids is None else [int(i) for i in track_ids]
         self.phase1, self.phase2 = tuple(phase1), tuple(phase2)
         self.release_hold = int(release_hold)
+        if push_steps is not None:
+            a, b = (int(v) for v in push_steps)
+            if not 0 <= a < b:
+                raise ValueError(f"push_steps needs 0 <= start < end, got {push_steps}")
+            push_steps = (a, b)
+        self.push_steps = push_steps
         self.track = self.split = -1
         self.ref = np.zeros(6)
 
@@ -78,6 +90,8 @@ class QKResidualController:
         residual = np.asarray(residual, dtype=float)
         if residual.shape != (6,) or not np.isfinite(residual).all():
             raise ValueError("Expected six finite residual actions")
+        if self.push_steps is not None and self.push_steps[0] <= t < self.push_steps[1] and not self.is_phase2(t):
+            residual = np.r_[np.zeros(5), residual[5]]
         cmd = np.asarray(cmd, dtype=float)
         base = self.base(t, cmd)
         scale, band = self.band(t)
@@ -97,13 +111,15 @@ class ResidualQueensKissEnv:
     """QueensKissEnv + QKResidualController. Same reset / step / info interface."""
 
     def __init__(self, randomize: bool = True, seed: int | None = None, render_images: bool = True,
-                 tracks: QKTracks | None = None, track_ids=None, phase1=PHASE1, phase2=PHASE2, **kwargs):
+                 tracks: QKTracks | None = None, track_ids=None, phase1=PHASE1, phase2=PHASE2,
+                 push_steps=None, **kwargs):
         from qk_env import QueensKissEnv
 
         self.env = QueensKissEnv(randomize=randomize, render_images=render_images, seed=seed, **kwargs)
         self.tracks = tracks or QKTracks()
         e = self.env
-        self.ctrl = QKResidualController(self.tracks, e.max_delta, e.low, e.high, track_ids, phase1, phase2)
+        self.ctrl = QKResidualController(self.tracks, e.max_delta, e.low, e.high, track_ids, phase1, phase2,
+                                         push_steps=push_steps)
         self.prop_dim = e.prop_dim + 6
         self.img_shape, self.act_dim, self.max_action, self.horizon = e.img_shape, 6, 1.0, e.horizon
         self.base = np.zeros(6)

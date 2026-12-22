@@ -220,12 +220,12 @@ class QKVisionModel:
     n_obs_steps = 1
     n_action_steps = 3
 
-    def __init__(self, policy_path: Path):
+    def __init__(self, policy_path: Path, push_steps=None):
         if str(RL_DIR) not in sys.path:
             sys.path.insert(0, str(RL_DIR))
         from qk_runtime import QKVisionPolicyRunner  # torch, cv2 and rl/ code only for this model
 
-        self.runner = QKVisionPolicyRunner(policy_path)
+        self.runner = QKVisionPolicyRunner(policy_path, push_steps=push_steps)
         self.name = f"qk {self.runner.kind} policy {Path(policy_path).resolve().parent.name}/{Path(policy_path).name} (cpu)"
         self.task: str | None = None
 
@@ -257,17 +257,20 @@ class QKPipelineModel:
     n_action_steps = 3
 
     def __init__(self, model1: Path, model2: Path, weights: Path, calibration: Path, wait_steps: int = 12,
-                 grid_max_px: float = 3.0, max_bursts: int = 8, log_path: Path | None = None, park=None):
+                 grid_max_px: float = 3.0, max_bursts: int = 8, log_path: Path | None = None, park=None,
+                 push_steps=None):
         if str(RL_DIR) not in sys.path:
             sys.path.insert(0, str(RL_DIR))
         from qk_pipeline import QKPipelineRunner
 
         self.runner = QKPipelineRunner(model1, model2, weights, calibration, wait_steps=wait_steps,
-                                       max_bursts=max_bursts, grid_max_px=grid_max_px, park=park)
+                                       max_bursts=max_bursts, grid_max_px=grid_max_px, park=park,
+                                       push_steps=push_steps)
+        push_text = "off" if push_steps is None else f"{push_steps[0]}-{push_steps[1]}"
         park_text = "off" if park is None else ",".join(f"{v:.1f}" for v in park)
         self.name = (f"qk pipeline: model 1 {Path(model1).parent.name}/{Path(model1).name}, "
                      f"vision {Path(weights).name}, model 2 {Path(model2).parent.name}/{Path(model2).name}, "
-                     f"park {park_text} (cpu)")
+                     f"park {park_text}, low push {push_text} (cpu)")
         self.task: str | None = None
         self.log_path = log_path
         self.episode = 0
@@ -505,6 +508,12 @@ def main():
         "'start' (start_pose of config/joint_limits_qk.json, default), 'off' (measure above e5) or "
         "'pan,lift,elbow,wrist_flex,wrist_roll' in degrees",
     )
+    parser.add_argument(
+        "--qk-push-steps",
+        default="off",
+        help="with a residual --qk-policy: 'A,B' ignores the arm residual in control steps A <= t < B, so the "
+        "King is knocked over on the lower recorded track (62,70 for the home start pose); 'off' = as trained",
+    )
     parser.add_argument("--text-encoder-on-cpu", action="store_true")
     parser.add_argument(
         "--compile",
@@ -539,6 +548,18 @@ def main():
         parser.error("--warmup-runs must be >= 0")
     if args.rl_policy is not None and args.qk_policy is not None:
         parser.error("--rl-policy and --qk-policy are mutually exclusive")
+    if args.qk_push_steps == "off":
+        args.qk_push_steps = None
+    else:
+        if args.qk_policy is None:
+            parser.error("--qk-push-steps needs --qk-policy")
+        try:
+            first, last = (int(v) for v in args.qk_push_steps.split(","))
+        except ValueError:
+            parser.error("--qk-push-steps: 'off' or two comma-separated steps, e.g. 62,70")
+        if not 0 <= first < last:
+            parser.error("--qk-push-steps: needs 0 <= A < B")
+        args.qk_push_steps = (first, last)
     if args.qk_model2 is not None:
         if args.qk_policy is None:
             parser.error("--qk-model2 needs --qk-policy (model 1)")
@@ -593,9 +614,10 @@ def main():
                 args.qk_policy, args.qk_model2, args.qk_vision_weights, args.qk_calibration,
                 wait_steps=args.qk_wait_steps, grid_max_px=args.qk_grid_max, max_bursts=args.qk_max_bursts,
                 log_path=Path("outputs/qk_pipeline_events.jsonl"), park=args.qk_park,
+                push_steps=args.qk_push_steps,
             )
         if args.qk_policy is not None:
-            return QKVisionModel(args.qk_policy)
+            return QKVisionModel(args.qk_policy, push_steps=args.qk_push_steps)
         if args.mock_sweep:
             return SweepModel()
         if args.mock:
