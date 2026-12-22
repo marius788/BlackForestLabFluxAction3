@@ -305,3 +305,45 @@ def test_sweep_file_names_and_no_overwrite(tmp_path):
     with pytest.raises(SystemExit):
         refuse_existing_file(run / "policy.pt", overwrite=False)
     refuse_existing_file(run / "policy_sweep200_grip6.json", overwrite=False)
+
+
+@pytest.mark.parametrize("x_mm, y_mm, angle_deg, was_aligned", [
+    (-71.9, -317.3, 111.4, True),    # qk3_park_17: grasped
+    (-94.5, -354.3, 127.8, False),   # qk3_park_16: jaws were 69 deg off, closed empty
+    (69.0, -378.0, 36.6, False),     # qk3_park_13
+])
+def test_pick_plan_turns_jaws_across_a_far_king(monkeypatch, x_mm, y_mm, angle_deg, was_aligned):
+    """Beyond ~36 cm the IK drops the vertical gripper; the jaws must still close across the King."""
+    pytest.importorskip("mujoco")
+    from qk_env import QueensKissEnv
+    from qk_expert import QKScriptedExpert, QKTracks
+
+    env = QueensKissEnv(randomize=False, render_images=False)
+    try:
+        expert = QKScriptedExpert(env, QKTracks())
+        a = math.radians(angle_deg)
+        axis = np.array([math.cos(a), math.sin(a), 0.0])
+        point = np.array([x_mm / 1000, y_mm / 1000, env.checker.surface_z + 0.013])
+        monkeypatch.setattr(expert, "_king", lambda: (point, axis))
+
+        def plan(aligned: bool):
+            monkeypatch.setattr(QKScriptedExpert, "ALIGN_ROLL_FALLBACK", aligned)
+            env.cmd = np.array([3.0, -36.0, 37.0, 87.0, -14.0, 0.0])
+            assert expert._plan_king()
+            q = expert.plan[2].q.copy()
+            return q, expert._jaw_error_deg(q, np.array([-axis[1], axis[0]]))
+
+        q_old, old = plan(False)
+        q_new, new = plan(True)
+        assert new < 5.0
+        assert (env.low[:5] <= q_new).all() and (q_new <= env.high[:5]).all()
+        env._set_arm(np.r_[q_new, 0.0])
+        import mujoco
+        mujoco.mj_forward(env.robot.model, env.robot.data)
+        assert np.linalg.norm(expert._pinch() - expert.plan[2].xyz) < 0.004
+        if was_aligned:
+            assert np.allclose(q_old, q_new)      # plans that were fine stay identical
+        else:
+            assert old > 30.0
+    finally:
+        env.close()

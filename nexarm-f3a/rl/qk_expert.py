@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+import mujoco
 import numpy as np
 
 from qk_env import BOX_DROP_XYZ, KING_BODY, QK_TRACKS_FILE
@@ -98,6 +99,8 @@ class QKScriptedExpert:
     TOSS_SPEED = 0.58
     TABLE_Z = 0.0             # table top; a King that rolled off the board lies 22 mm lower
     MAX_REACH_M = 0.47
+    ALIGN_ROLL_FALLBACK = True  # False: planner before 2026-12-22 (jaw direction lost beyond ~36 cm)
+    ALIGN_TOL_DEG = 5.0
     MAX_REPLANS = 2
     SETTLE_SPEED = 0.01       # m/s: plan the pick only once the King has stopped rolling
     SETTLE_MAX_STEPS = 15
@@ -158,7 +161,43 @@ class QKScriptedExpert:
                 best = (q, err)
             if err <= max_err:
                 break
+        if jaw is not None and self.ALIGN_ROLL_FALLBACK:
+            best = self._align_roll(np.asarray(xyz, dtype=float), *best, jaw, max_err)
         return best
+
+    def _jaw_error_deg(self, q5, jaw) -> float:
+        """Angle between the horizontal jaw opening direction and `jaw` (0..90 deg, the jaws are symmetric)."""
+        env, d = self.env, self.env.robot.data
+        backup = d.qpos.copy()
+        d.qpos[env._arm_qadr] = env.robot.to_sim([*np.asarray(q5, dtype=float).tolist(), 0.0])[:5]
+        mujoco.mj_kinematics(env.robot.model, d)
+        opening = d.xmat[env._link6].reshape(3, 3)[:2, 0].copy()
+        d.qpos[:] = backup
+        mujoco.mj_forward(env.robot.model, d)
+        cos = abs(float(opening @ jaw)) / max(float(np.linalg.norm(opening) * np.linalg.norm(jaw)), 1e-9)
+        return float(np.degrees(np.arccos(min(1.0, cos))))
+
+    def _align_roll(self, xyz, q, err, jaw, max_err):
+        """Turn the jaws across the King when _ik had to drop the jaw term.
+
+        Beyond ~36 cm the gripper cannot stay vertical; the solver then gave up the jaw direction together
+        with the down direction and kept the roll of the seed (real run qk3_park_16: jaws 69 deg off, closed
+        empty). The wrist roll axis passes close to the pinch point, so roll is free there: take the best
+        roll inside the command range, then solve the position again from that seed.
+        """
+        env = self.env
+        before = self._jaw_error_deg(q, jaw)
+        if before <= self.ALIGN_TOL_DEG:
+            return q, err
+        rolls = np.arange(np.ceil(env.low[4]), np.floor(env.high[4]) + 1.0)
+        errors = np.array([self._jaw_error_deg(np.r_[q[:4], r], jaw) for r in rolls])
+        good = rolls[errors <= errors.min() + 1.0]           # two rolls 180 deg apart can be equal
+        seed = np.r_[q[:4], good[np.argmin(np.abs(good - q[4]))]]
+        q_new = env.solve_arm_ik(xyz, seed, down_weight=0.0, jaw_weight=0.0)
+        err_new = env.ik_error
+        if err_new <= max(max_err, err) and self._jaw_error_deg(q_new, jaw) < before:
+            return q_new, err_new
+        return q, err
 
     def _step_to(self, q5: np.ndarray, grip: float, speed: float) -> np.ndarray:
         env = self.env
