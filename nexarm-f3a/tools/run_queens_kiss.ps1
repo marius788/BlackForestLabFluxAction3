@@ -2,7 +2,7 @@ param(
     [string]$QkPolicy = "policies/queens_kiss_v2/qk_residual/seed4/policy.pt",
     [string]$QkModel2 = "policies/queens_kiss_v2/qk_p2_residual/seed0/policy.pt",
     [string]$QkVisionWeights = "policies/queens_kiss_v2/vision/mixed_b_e001.pt",
-    [string]$QkCalibration = "vision/configs/scene_20261221_1825_empty.json",
+    [string]$QkCalibration = "vision/configs/scene_20261222_julius_empty_2.json",
     [string]$QkPark = "start",
     [string]$QkPushSteps = "off",
     [string]$ServerUrl = "http://127.0.0.1:8000",
