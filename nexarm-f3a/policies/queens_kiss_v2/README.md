@@ -53,6 +53,10 @@ Serve it to the real arm. See the robot test protocol for the client side:
 
 ## King measurement
 
-`vision/mixed_b_e001.pt`: Multi48 net that measures the King on the scene camera between model 1 and model 2
-(`cloud/server.py --qk-vision-weights`). Fine-tuned 2026-12-21 on synthetic plus 54 real images; optimizer state removed.
-Known weakness: it often takes a standing King for a lying one. Camera calibration: `vision/configs/scene_20261221_1825_empty.json`.
+Multi48 nets that measure the King on the scene camera between model 1 and model 2 (`cloud/server.py --qk-vision-weights`), optimizer state removed.
+
+- `vision/julius_b_e003.pt` (launcher default): fine-tuned 2026-12-22 on 20k synthetic plus 291 real images, 138 of them with a standing King.
+  Held-out real images: standing 26/26, lying 23/23 recognised.
+- `vision/mixed_b_e001.pt`: 2026-12-21, no standing King among its real images; takes standing for lying (1/26 right).
+
+Camera calibration: `vision/configs/scene_20261222_julius_empty_2.json`.
