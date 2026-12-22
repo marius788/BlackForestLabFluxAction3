@@ -243,6 +243,45 @@ def test_client_range_guard_stops_before_sending(tmp_path):
     assert "range guard" in log_file.read_text(encoding="utf-8")
 
 
+class CameraRobot(DummyRobot):
+    """Noisy, different pictures per camera until `fail_at` observations, then `failure` takes over."""
+
+    def __init__(self, failure: str = "", fail_at: int = 10):
+        super().__init__()
+        self.rng = np.random.default_rng(0)
+        self.failure, self.fail_at, self.reads = failure, fail_at, 0
+        self.views = {"scene": self.rng.integers(0, 200, (6, 8, 3)), "wrist": self.rng.integers(0, 200, (6, 8, 3))}
+
+    def picture(self, name: str) -> np.ndarray:
+        view = np.kron(self.views[name], np.ones((80, 80, 1), dtype=int))
+        return (view + self.rng.integers(0, 20, view.shape)).astype(np.uint8)
+
+    def get_observation(self) -> dict:
+        self.reads += 1
+        failed = bool(self.failure) and self.reads > self.fail_at
+        wrist = self.picture("scene" if failed and self.failure == "swapped" else "wrist")
+        if failed and self.failure == "frozen":
+            wrist = self.frozen
+        self.frozen = wrist
+        return {**super().get_observation(), "scene": self.picture("scene"), "wrist": wrist}
+
+
+@pytest.mark.parametrize("failure, words", [
+    ("", "duration reached"), ("frozen", "wrist camera frozen"), ("swapped", "same picture"),
+])
+def test_client_camera_guard_stops_on_a_failed_camera(failure, words):
+    def predict(task, frames):
+        return {"commands": [list(frames[-1]["state"])] * 32, "seconds": 0.0}
+
+    robot = CameraRobot(failure)
+    reason = client.Client(
+        robot, predict, "Queens Kiss", execute=True, camera_guard=client.CameraGuard()
+    ).run(1.5)
+    assert words in reason
+    if failure:
+        assert len(robot.sent) < 25  # stopped inside the first plan, nothing sent afterwards
+
+
 def test_make_joint_limits_unions_action_and_state():
     make = load_module("make_joint_limits")
     stats = {

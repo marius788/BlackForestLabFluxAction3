@@ -240,6 +240,49 @@ class FakeRobot:
         return action
 
 
+class CameraGuard:
+    """Notice a failed camera while the arm moves: a frozen image, or one camera showing the other's picture.
+
+    On 2026-12-21 the wrist camera failed in two of 13 recorded runs (qk3_park_03, _13): it froze for ~0.5 s
+    at a time and delivered the scene camera's picture or garbage, and the policy kept steering by it.
+    Limits from those recordings: healthy runs repeat an image at most twice (0.08 s) and their wrist/scene
+    correlation stays below 0.42; the failed ones reach 12 repeats and 1.0.
+    """
+
+    FROZEN_READS = 6      # identical images in a row ...
+    FROZEN_S = 0.2        # ... over at least this long
+    SAME_VIEW = 0.6       # correlation of the 32x24 gray images
+    SAME_VIEW_READS = 2   # in a row, so that one broken USB frame does not stop a run
+
+    def __init__(self):
+        self.last: dict[str, tuple[np.ndarray, float, int]] = {}  # camera -> (image copy, first seen, repeats)
+        self.same_view = 0
+
+    @staticmethod
+    def _small(image: np.ndarray) -> np.ndarray:
+        gray = cv2.resize(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY), (32, 24), interpolation=cv2.INTER_AREA).astype(float)
+        return gray.ravel() - gray.mean()
+
+    def update(self, images: dict[str, np.ndarray], now: float) -> str | None:
+        """Check one tick's images; return what is wrong, or None."""
+        for name, image in images.items():
+            previous = self.last.get(name)
+            if previous is None or not np.array_equal(previous[0], image):
+                self.last[name] = (image.copy(), now, 0)
+                continue
+            reference, since, repeats = previous
+            self.last[name] = (reference, since, repeats + 1)
+            if repeats + 1 >= self.FROZEN_READS and now - since >= self.FROZEN_S:
+                return f"{name} camera frozen: same image for {now - since:.2f} s ({repeats + 1} repeats)"
+        a, b = self._small(images["scene"]), self._small(images["wrist"])
+        norm = float(np.linalg.norm(a) * np.linalg.norm(b))
+        similarity = float(a @ b) / norm if norm > 0 else 0.0
+        self.same_view = self.same_view + 1 if similarity > self.SAME_VIEW else 0
+        if self.same_view >= self.SAME_VIEW_READS:
+            return f"wrist and scene camera show the same picture (similarity {similarity:.2f})"
+        return None
+
+
 class Client:
     def __init__(
         self,
@@ -262,7 +305,10 @@ class Client:
         record_dir: Path | None = None,
         joint_limits: dict[str, tuple[float, float]] | None = None,
         range_margin: float = 5.0,
+        camera_guard: CameraGuard | None = None,
     ):
+        self.camera_guard = camera_guard
+        self.camera_problem: str | None = None  # set by observe(), ends the run
         self.joint_limits, self.range_margin = joint_limits, range_margin
         self.robot, self.predict, self.task, self.execute = robot, predict, task, execute
         self.fps, self.arm_jump, self.gripper_jump = fps, arm_jump, gripper_jump
@@ -289,6 +335,9 @@ class Client:
         """Read the arm and both cameras and remember this tick for the next plan."""
         observation = self.robot.get_observation()
         state = [float(observation[key]) for key in KEYS]
+        if self.camera_guard is not None and self.camera_problem is None:
+            images = {name: observation[name] for name in ("scene", "wrist")}
+            self.camera_problem = self.camera_guard.update(images, time.perf_counter())
         frame = {
             "image_scene": encode_image(observation["scene"], self.jpeg_quality, self.scene_size),
             "image_wrist": encode_image(observation["wrist"], self.jpeg_quality),
@@ -452,11 +501,18 @@ class Client:
         self.record_plan(time=time.time(), stopped=reason)
         return reason
 
+    def _camera_stop(self) -> str:
+        """No further command is sent, so the servos hold the last one."""
+        self.log(time=time.time(), plan=self.plan, stopped="camera guard", problem=self.camera_problem)
+        return f"camera guard: {self.camera_problem}. Arm holds its position; check the camera's USB cable"
+
     def _run(self, duration: float | None) -> str:
         end = None if duration is None else time.perf_counter() + duration
         state = self.observe()
         plan = 0
         while end is None or time.perf_counter() < end:
+            if self.camera_problem:
+                return self._camera_stop()
             self.flush_recording()  # the arm is not moving now; disk writes cannot delay commands
             seen_ticks = list(self.frame_ticks)
             start = time.perf_counter()
@@ -522,6 +578,8 @@ class Client:
                     f"(planned from {[round(v, 1) for v in state]}, arm now at {[round(v, 1) for v in fresh]})"
                 )
             state = fresh
+            if self.camera_problem:
+                return self._camera_stop()
 
             chunk_start = time.perf_counter()
             done = 0
@@ -535,6 +593,8 @@ class Client:
                     self.last_command = [float(sent[key]) for key in KEYS]
                 precise_sleep(max(0.0, chunk_start + (step + 1) / self.fps - time.perf_counter()))
                 state = self.observe()
+                if self.camera_problem:
+                    return self._camera_stop()
             rate = done / max(time.perf_counter() - chunk_start, 1e-9)
             mode = "sent" if self.execute else "dry-run"
             print(
@@ -663,6 +723,11 @@ def main():
     )
     parser.add_argument("--no-range-guard", action="store_true", help="do not check plans against joint limits")
     parser.add_argument(
+        "--no-camera-guard",
+        action="store_true",
+        help="real arm: do not stop when a camera freezes or shows the other camera's picture",
+    )
+    parser.add_argument(
         "--home",
         action="store_true",
         help="before the first plan, drive slowly to start_pose from --joint-limits (dry-run: only print)",
@@ -770,6 +835,8 @@ def main():
         record_dir=record_dir,
         joint_limits=joint_limits,
         range_margin=args.range_margin,
+        # Simulated and fake cameras legitimately repeat images while nothing moves.
+        camera_guard=None if args.no_camera_guard or args.fake_robot or args.sim else CameraGuard(),
     )
     print(
         "EXECUTE: commands are sent to the arm." if args.execute else "Dry-run: nothing is sent to the arm."
