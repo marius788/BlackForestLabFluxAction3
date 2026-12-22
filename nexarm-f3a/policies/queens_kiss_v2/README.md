@@ -50,3 +50,9 @@ Evaluate it again in the simulator:
 Serve it to the real arm. See the robot test protocol for the client side:
 
     uv run --project plugin --with mujoco --with fastapi --with uvicorn --with opencv-python-headless python cloud/server.py --qk-policy policies/queens_kiss_v2/qk_residual/seed4/policy.pt
+
+## King measurement
+
+`vision/mixed_b_e001.pt`: Multi48 net that measures the King on the scene camera between model 1 and model 2
+(`cloud/server.py --qk-vision-weights`). Fine-tuned 2026-12-21 on synthetic plus 54 real images; optimizer state removed.
+Known weakness: it often takes a standing King for a lying one. Camera calibration: `vision/configs/scene_20261221_1825_empty.json`.

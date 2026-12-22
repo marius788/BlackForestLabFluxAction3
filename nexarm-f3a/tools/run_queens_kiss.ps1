@@ -1,8 +1,8 @@
 param(
     [string]$QkPolicy = "policies/queens_kiss_v2/qk_residual/seed4/policy.pt",
     [string]$QkModel2 = "policies/queens_kiss_v2/qk_p2_residual/seed0/policy.pt",
-    [string]$QkVisionWeights = "outputs/vision/mixed_b_e001.pt",
-    [string]$QkCalibration = "outputs/vision/scene_20261221_1825_empty.json",
+    [string]$QkVisionWeights = "policies/queens_kiss_v2/vision/mixed_b_e001.pt",
+    [string]$QkCalibration = "vision/configs/scene_20261221_1825_empty.json",
     [string]$QkPark = "start",
     [string]$QkPushSteps = "off",
     [string]$ServerUrl = "http://127.0.0.1:8000",
@@ -30,6 +30,7 @@ $ErrorActionPreference = "Stop"
 $RootDir = Split-Path -Parent $PSScriptRoot
 Set-Location $RootDir
 $env:HF_LEROBOT_HOME = Join-Path $RootDir "outputs"
+New-Item -ItemType Directory -Force $env:HF_LEROBOT_HOME | Out-Null  # missing in a fresh clone, _env.cmd checks it
 
 function Get-ServerHealth {
     param([string]$Url)

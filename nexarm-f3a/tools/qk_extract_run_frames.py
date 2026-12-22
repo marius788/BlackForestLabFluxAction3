@@ -34,7 +34,7 @@ def main():
     a.add_argument("--test-runs", nargs="*", default=[], help="runs that go to the test split")
     a.add_argument("--out", type=Path, default=ROOT / "outputs/real_king")
     a.add_argument("--events", type=Path, default=ROOT / "outputs/qk_pipeline_events.jsonl")
-    a.add_argument("--calibration", type=Path, default=ROOT / "outputs/vision/scene_20261221_1825_empty.json")
+    a.add_argument("--calibration", type=Path, default=ROOT / "vision/configs/scene_20261221_1825_empty.json")
     args = a.parse_args()
     root = args.out / args.session
     if root.exists():
