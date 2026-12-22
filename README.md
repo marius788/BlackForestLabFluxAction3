@@ -20,11 +20,17 @@ Stand: 22.12.2026
 
 ## Queens-Kiss-Pipeline
 
-```mermaid
-flowchart LR
-    A["Modell 1<br/>Vision-Residual-SAC<br/>Dame greifen, König umstoßen"] --> B["Parkpose und Messung<br/>Multi48-Netz<br/>Lage des Königs"]
-    B --> C["Modell 2<br/>Skript und Residual-SAC<br/>König greifen und werfen"]
-```
+<p align="center">
+  <img src="assets/queens_kiss_pipeline.jpg" width="100%" alt="Die drei Stufen am echten Arm: Dame greifen und König umstoßen, Lage des Königs messen, König greifen und in die Box werfen">
+  <br>
+  <em>Echter Lauf vom 21.12.2026. Zwischen Stufe 1 und 2 wurde der König von Hand verschoben.</em>
+</p>
+
+| Stufe | Eingabe | Verfahren | Ergebnis |
+|---|---|---|---|
+| **1: Modell 1** | Beide Kameras (84 × 84) und Gelenkwinkel | Aufgezeichnete Bahn mit gelernter Korrektur (Vision-Residual-SAC) | König liegt, Dame steht auf e5 |
+| **2: Messung** | Brettkamera (640 × 480), Arm in Parkpose | Multi48-Netz mit Prüfung über mehrere Bilder | Griffpunkt und Längsachse des Königs, sonst Abbruch |
+| **3: Modell 2** | Messung und Gelenkwinkel, keine Bilder | Geplanter Griff und Wurf mit gelernter Korrektur (Residual-SAC) | König liegt in der Box |
 
 ### Ergebnisse
 
