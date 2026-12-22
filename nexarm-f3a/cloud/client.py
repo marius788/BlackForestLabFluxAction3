@@ -576,6 +576,20 @@ def load_follower(config_path: Path, port: str | None = None):
     return robot
 
 
+def free_record_dir(path: Path) -> Path:
+    """Create and return path, or path_2, path_3, ... if it already holds files.
+
+    Tick images are numbered from 1 in every run, so reusing a directory would overwrite the
+    images of the earlier run.
+    """
+    candidate, number = path, 1
+    while candidate.exists() and (not candidate.is_dir() or any(candidate.iterdir())):
+        number += 1
+        candidate = path.with_name(f"{path.name}_{number}")
+    candidate.mkdir(parents=True, exist_ok=True)
+    return candidate
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--task", required=True, help="English instruction for the model")
@@ -631,7 +645,8 @@ def main():
     parser.add_argument(
         "--record-dir",
         type=Path,
-        help="where to save camera images, states and full plans (default outputs/runs/<time>_<mode>)",
+        help="where to save camera images, states and full plans (default outputs/runs/<time>_<mode>); "
+        "a directory that already holds files is kept and _2, _3, ... is appended",
     )
     parser.add_argument("--no-record", action="store_true", help="do not save camera images and plans")
     parser.add_argument(
@@ -729,7 +744,10 @@ def main():
     if not args.no_record:
         mode = "execute" if args.execute else "fake" if args.fake_robot else "sim" if args.sim else "dryrun"
         record_dir = args.record_dir or Path("outputs/runs") / f"{time.strftime('%Y%m%d_%H%M%S')}_{mode}"
-        record_dir.mkdir(parents=True, exist_ok=True)
+        wanted, record_dir = record_dir, free_record_dir(record_dir)
+        if record_dir != wanted:
+            print(f"{wanted} already holds a run, not overwriting it: using {record_dir}", flush=True)
+            args.record_dir = record_dir  # so that run.json names the directory really used
         settings = {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()}
         (record_dir / "run.json").write_text(
             json.dumps({"started": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": mode, **settings}, indent=2),

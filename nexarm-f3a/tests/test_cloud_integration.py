@@ -216,6 +216,18 @@ def test_out_of_range_checks_every_step_but_not_the_gripper():
     assert client.out_of_range(creeping, LIMITS, 10.0) is None
 
 
+def test_free_record_dir_never_reuses_a_recorded_run(tmp_path):
+    wanted = tmp_path / "run"
+    assert client.free_record_dir(wanted) == wanted
+    assert client.free_record_dir(wanted) == wanted  # still empty, nothing to lose
+    (wanted / "run.json").write_text("{}", encoding="utf-8")
+    second = client.free_record_dir(wanted)
+    assert second == tmp_path / "run_2"
+    (second / "ticks").mkdir()
+    assert client.free_record_dir(wanted) == tmp_path / "run_3"
+    assert (wanted / "run.json").read_text(encoding="utf-8") == "{}"
+
+
 def test_client_range_guard_stops_before_sending(tmp_path):
     robot = DummyRobot([-16.6, 65.2, -60.0, 9.4, -11.8, 46.9])  # far outside the training range
 
