@@ -11,6 +11,7 @@ Keys: SPACE save, BACKSPACE delete the last capture of this session, ESC end.
 
     python tools/qk_capture_king.py --session king_notape_20261221
     python tools/qk_capture_king.py --session king_tape_20261221 --tape
+    python tools/qk_capture_king.py --session king_standing_20261222 --standing
 """
 
 from __future__ import annotations
@@ -46,7 +47,22 @@ TURNS = [
     "Krone weg von der Rueckwand",
     "45 Grad weiter gedreht",
 ]
-PLAN = [f"{loc}  |  {turn}" for loc in LOCATIONS for turn in TURNS]
+SQUARES = (
+    "a1", "c1", "f1", "h1", "b2", "g2", "a3", "d3", "h3", "c4", "a5", "h5", "b6", "g6", "c7", "e7", "h7", "a8",
+    "d8", "g8", "b1", "d1", "e1", "g1", "a2", "c2", "d2", "e2", "f2", "h2", "b3", "c3", "e3", "f3", "g3", "a4",
+    "b4", "g4", "h4", "b5", "h6", "a6", "c6", "a7", "b7", "d7", "f7", "g7", "b8", "c8", "e8", "f8", "h8",
+)
+# 75 lying poses: 40 around the Queen on e5, then all over the board.
+PLAN = [f"{loc}  |  {turn}" for loc in LOCATIONS for turn in TURNS] + [
+    f"{SQUARES[k]}, Dame beliebig  |  {TURNS[k % len(TURNS)]}" for k in range(35)
+]
+# 75 upright poses: next to the Queen on e5 (as after a failed knock), all over the board, touching the Queen.
+STANDING_PLAN = (
+    [f"{square}, weisse Dame auf e5" for square in ("d5", "f5", "e4", "e6", "d4", "f4", "d6", "f6", "c5", "g5")]
+    + [f"{square}, Dame beliebig" for square in SQUARES]
+    + [f"beruehrt die Dame auf e5, {side} von ihr, Drehung {turn}" for side in (
+        "Kistenseite", "Rueckwandseite", "Roboterseite", "gegenueber der Kiste") for turn in (1, 2, 3)]
+)
 
 
 def read_rows(index: Path) -> list[dict]:
@@ -63,10 +79,11 @@ def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--session", required=True, help="folder / group prefix, e.g. king_notape_20261221")
     a.add_argument("--tape", action="store_true", help="the King's top is wrapped in white tape")
+    a.add_argument("--standing", action="store_true", help="the King stands upright (own list of positions)")
     a.add_argument("--camera", type=int, default=0)
     a.add_argument("--out", type=Path, default=ROOT / "outputs/real_king")
     a.add_argument("--val-every", type=int, default=5, help="every n-th pose goes to the val split (default 5)")
-    a.add_argument("--calibration", type=Path, default=ROOT / "outputs/vision/scene_20261221_1700_empty.json")
+    a.add_argument("--calibration", type=Path, default=ROOT / "vision/configs/scene_20261221_1825_empty.json")
     args = a.parse_args()
     import tkinter as tk
 
@@ -78,6 +95,9 @@ def main():
     rows = read_rows(index)
     if any(r.get("tape") != args.tape for r in rows):
         raise SystemExit(f"{root} already holds captures with tape={not args.tape}: use another --session")
+    king_state, plan = ("standing", STANDING_PLAN) if args.standing else ("lying", PLAN)
+    if any(r.get("state") != king_state for r in rows):
+        raise SystemExit(f"{root} already holds captures of another King state: use another --session")
     cam = SceneCamera(json.loads(args.calibration.read_text(encoding="utf-8"))["camera"])
     cap = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW) if sys.platform == "win32" else cv2.VideoCapture(args.camera)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
@@ -100,10 +120,10 @@ def main():
 
     def refresh_text(message: str = "") -> None:
         n = len(state["rows"])
-        hint = PLAN[n] if n < len(PLAN) else "frei: eine neue, andere Lage"
+        hint = plan[n] if n < len(plan) else "frei: eine neue, andere Lage"
         tape = "MIT Klebeband" if args.tape else "OHNE Klebeband"
-        plan_text.configure(text=f"Lage {n + 1}/{len(PLAN)} ({tape}):  {hint}")
-        status.configure(text=message or "Koenig hinlegen, Hand aus dem Bild, dann LEERTASTE")
+        plan_text.configure(text=f"Lage {n + 1}/{len(plan)} ({tape}):  {hint}")
+        status.configure(text=message or f"Koenig {'hinstellen' if args.standing else 'hinlegen'}, Hand aus dem Bild, dann LEERTASTE")
 
     def tick() -> None:
         ok, bgr = cap.read()
@@ -120,7 +140,7 @@ def main():
             return
         k = next_episode()
         n = len(state["rows"])
-        hint = PLAN[n] if n < len(PLAN) else "free"
+        hint = plan[n] if n < len(plan) else "free"
         name = f"{args.session}_{k:03d}.png"
         if not cv2.imwrite(str(root / name), bgr):
             status.configure(text=f"FEHLER: {name} nicht gespeichert")
@@ -130,7 +150,7 @@ def main():
         row = {"episode": k, "frame": 0, "timestamp": round(time.time(), 3), "group": f"{args.session}-{k}",
                "session": args.session, "split": split, "source": "real", "window_ok": True,
                "phase": "king_pose", "image": name, "tape": args.tape, "hint": hint, "grid_px": round(grid, 2),
-               "state": "lying"}  # default of the annotation tool's state buttons (captures show a lying King)
+               "state": king_state}  # default of the annotation tool's state buttons
         state["rows"].append(row)
         write_rows(index, state["rows"])
         warn = f"   ACHTUNG: Raster {grid:.1f} px - Kamera verschoben?" if grid > 3 else ""
@@ -161,7 +181,7 @@ def main():
     win.mainloop()
     n_train = sum(r["split"] == "train" for r in state["rows"])
     print(f"{len(state['rows'])} captures in {root} ({n_train} train, {len(state['rows']) - n_train} val)")
-    print(f"label them: python -m vision.annotate {root.relative_to(ROOT)}")
+    print(f"label them: python -m vision.annotate {root}")
 
 
 if __name__ == "__main__":
