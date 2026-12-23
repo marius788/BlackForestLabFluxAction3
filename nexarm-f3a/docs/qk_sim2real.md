@@ -99,7 +99,7 @@ Schritt 30 000 besteht beim Stoß, beim Abstellen noch nicht (x und z). Die Ziel
 3. 10 Läufe ohne Handkorrekturen. Ziel: König fällt und Dame steht in je 9 von 10, Fehler höchstens 15 mm.
 4. Reines BC auf denselben Demos und weitere Seeds für den Bericht.
 
-Bis dahin bleibt der Stand mit Handkorrekturen die Voreinstellung des Startskripts.
+Bis dahin bleibt der Stand mit Handkorrekturen die Voreinstellung des Startskripts. Er ist zusätzlich als Git-Tag `qk-real-working-2026-12-23` gesichert, siehe [README](../README.md#funktionierender-stand-vom-23122026).
 
 ## Grenzen
 

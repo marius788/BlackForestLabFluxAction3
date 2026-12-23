@@ -71,6 +71,25 @@ Der erste Befehl ist ein Trockenlauf ohne Bewegung. Beide starten bei Bedarf den
 plugin\.venv\Scripts\python.exe tools\qk_calibrate_board_camera.py --wait 600
 ```
 
+### Funktionierender Stand vom 23.12.2026
+
+Der Stand, der am Arm gut lief (mit tieferem Stoß und versetztem Abstellen der Dame), ist als Git-Tag gesichert. So kommt man dorthin zurück:
+
+```powershell
+git fetch --tags
+git switch --detach qk-real-working-2026-12-23
+```
+
+Zurück zum neuesten Stand:
+
+```powershell
+git switch main
+```
+
+- Eigene Änderungen vorher committen, sonst kann Git den Wechsel verweigern.
+- Nach jedem Wechsel das Serverfenster schließen und neu starten. Ein laufender Server behält den alten Code.
+- Der Tag sichert Code, Modelle und Kalibrierung, aber nicht den Aufbau. Wurden Kamera oder Brett bewegt, neu ausrichten und kalibrieren.
+
 ### Demonstrationen aufnehmen
 
 ```powershell
