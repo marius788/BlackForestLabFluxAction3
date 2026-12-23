@@ -74,7 +74,8 @@ def _eval_episode(task) -> dict:
     return {"ep": ep, "ret": ret, "success": bool(info.get("success", False)),
             "phase1": bool(res.get("phase1_passed", False)), "stable": bool(info.get("physics_stable", True)),
             "failed": info.get("failed_checks", ""), "king_lift_mm": res.get("king_lift_mm", 0.0),
-            "queen_e5_error_mm": res.get("queen_e5_error_mm", 0.0), "seconds": time.time() - t0}
+            "queen_e5_error_mm": res.get("queen_e5_error_mm", 0.0),
+            "queen_upright": bool(inner.checker.queen.xmat[8] >= inner.checker.queen_upright_cos), "seconds": time.time() - t0}
 
 
 def policy_blob(policy) -> bytes:
@@ -96,6 +97,9 @@ def summarize(rows: list[dict]) -> dict:
             "phase1": float(np.mean([r["phase1"] for r in rows])), "ret": float(np.mean([r["ret"] for r in rows])),
             "ret_std": float(np.std([r["ret"] for r in rows])),
             "king_lift_mm": float(np.mean([r["king_lift_mm"] for r in rows])),
+            "queen_error_mm_median": float(np.median([r["queen_e5_error_mm"] for r in rows])),
+            "queen_error_mm_p90": float(np.percentile([r["queen_e5_error_mm"] for r in rows], 90)),
+            "queen_upright": float(np.mean([r["queen_upright"] for r in rows])),
             "unstable": int(sum(not r["stable"] for r in rows)), "failed_checks": fails}
 
 
@@ -369,9 +373,12 @@ def main():
     from qk_vision_models import load_policy
 
     if args.cmd == "eval":
+        from qk_env import DR_SCENES
+
         policy = load_policy(args.policy)
         residual = policy.meta.get("kind") == "residual"
-        pool = EvalPool(residual, args.workers, not args.no_dr, policy.meta.get("track_ids"))
+        pool = EvalPool(residual, args.workers, not args.no_dr, policy.meta.get("track_ids"),
+                        dr=DR_SCENES[policy.meta.get("scene", "default")])
         try:
             summary, rows = pool.evaluate(policy, args.episodes, args.eval_seed)
         finally:

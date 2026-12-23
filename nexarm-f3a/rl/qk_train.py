@@ -65,14 +65,9 @@ def set_seed(seed: int) -> None:
 
 def env_dr(args) -> dict | None:
     """Domain randomisation overrides of the training and evaluation environments."""
-    dr = {}
-    if args.board_offset_mm is not None:
-        dr["board_offset_m"] = args.board_offset_mm / 1000
-    if args.camera_pos_mm is not None:
-        dr["camera_pos_m"] = args.camera_pos_mm / 1000
-    if args.camera_rot_deg is not None:
-        dr["camera_rot_deg"] = args.camera_rot_deg
-    return dr or None
+    from qk_env import DR_SCENES
+
+    return DR_SCENES[args.scene]
 
 
 def bc_curve(hist: dict, path: Path) -> None:
@@ -139,7 +134,7 @@ def run_sac(args, device, ids, out: Path) -> None:
     log(f"demos {demo_file}: {demos.n_ep} episodes ({demos.n_ok} successful), {len(demos.replay)} transitions")
     agent = VisionSAC(actor, device, critic_lr=args.critic_lr, actor_lr=args.actor_lr, init_alpha=args.init_alpha)
     horizon = env.horizon
-    online = PixelReplay(args.steps + args.steps // horizon + 4 + horizon, env.img_shape, env.prop_dim, env.act_dim,
+    online = PixelReplay(args.steps + args.steps // (50 if args.scene != "default" else horizon) + 4 + horizon, env.img_shape, env.prop_dim, env.act_dim,
                          device)
     log(f"online replay on the GPU: {online.img.numel() / 2**30:.2f} GB for {online.capacity} frames")
     n_step, gamma, batch = args.n_step, args.gamma, args.batch
@@ -160,7 +155,7 @@ def run_sac(args, device, ids, out: Path) -> None:
         log(f"collapse protection: BC regulariser {args.bc_reg} -> {args.bc_reg_end} over {args.bc_reg_steps} steps "
             f"after step {actor_release} | actor delay {args.actor_delay} | init alpha {args.init_alpha}")
 
-    meta = {"kind": kind, "seed": args.seed, "track_ids": ids, "task": "queens_kiss"}
+    meta = {"kind": kind, "seed": args.seed, "track_ids": ids, "task": "queens_kiss", "scene": args.scene}
     (out / "ckpt").mkdir(parents=True, exist_ok=True)
     pool = EvalPool(residual, args.workers, not args.no_dr, ids, dr=env_dr(args))
     hist: dict = {k: [] for k in ("steps", "succ", "ret", "phase1", "train_succ", "c_loss", "alpha", "q", "minutes",
@@ -261,16 +256,17 @@ def main():
     parser.add_argument("--bc-lr", type=float, default=1e-3)
     parser.add_argument("--demos", type=Path)
     parser.add_argument("--no-dr", action="store_true")
-    parser.add_argument("--board-offset-mm", type=float,
-                        help="random board offset relative to the arm, +- per axis (default: 2 mm)")
-    parser.add_argument("--camera-pos-mm", type=float, help="random camera position error, +- per axis (default: 0)")
-    parser.add_argument("--camera-rot-deg", type=float, help="random camera rotation error, +- per axis (default: 0)")
+    parser.add_argument("--scene", choices=("default", "real", "real_sharp"), default="default",
+                        help="real: measured colours, cameras and board pose, phase 1 only (residual)")
     parser.add_argument("--out-dir", type=Path)
     args = parser.parse_args()
     if min(args.steps, args.batch, args.utd, args.eval_every, args.eval_episodes, args.n_step) < 1:
         parser.error("positive steps, batch, utd, eval counts and n_step required")
     if min(args.bc_reg, args.bc_reg_end, args.bc_reg_steps, args.warmup, args.actor_delay) < 0:
         parser.error("--bc-reg, --bc-reg-end, --bc-reg-steps, --warmup and --actor-delay must be >= 0")
+
+    if args.scene != "default" and args.mode != "residual":
+        parser.error("--scene real* needs --mode residual")
 
     set_seed(args.seed)
     torch.set_num_threads(2)

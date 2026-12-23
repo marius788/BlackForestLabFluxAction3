@@ -35,6 +35,7 @@ from qk_expert import FRAME_STRIDE, QKScriptedExpert, QKTracks
 
 PHASE1 = (0.5, 1.5)   # (step_scale, ref_band) in max_delta units
 PHASE2 = (1.0, 8.0)
+PHASE1_HOLD = 6         # phase1_only: steps the arm holds still after the hand-over, to see if the Queen stays up
 
 
 class QKResidualController:
@@ -137,11 +138,18 @@ class ResidualQueensKissEnv:
     def reset(self, **kwargs):
         obs = self.env.reset(**kwargs)
         self.ctrl.reset(self.env.cmd, self.env.scale)
+        if self.env.phase1_only:
+            self.env.stop_step = self.ctrl.split + PHASE1_HOLD
         return self._wrap(obs)
+
+    @property
+    def holding(self) -> bool:
+        """Phase-1-only episode after the hand-over: the action has no effect."""
+        return self.env.phase1_only and self.ctrl.is_phase2(self.env.t)
 
     def step(self, residual):
         e = self.env
-        self.last_step = self.ctrl.step(e.t, e.cmd, residual)
+        self.last_step = np.zeros(6) if self.holding else self.ctrl.step(e.t, e.cmd, residual)
         obs, reward, done, info = e.step(self.last_step)
         info["base_track"] = self.ctrl.track
         info["phase2"] = self.ctrl.is_phase2(e.t)

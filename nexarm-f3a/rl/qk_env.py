@@ -56,15 +56,29 @@ DEFAULT_QK_DR = {
     "joint_noise_deg": 0.3,
     "start_noise_deg": 1.5,
     "brightness_jitter": 0.06,
-    # Camera mounting error, +- per axis, both cameras independently (0 = the calibrated pose).
-    "camera_pos_m": 0.0,
-    "camera_rot_deg": 0.0,
     "king_roll_damping": (2.5e-6, 8.0e-6),   # log-uniform, see KING_ROLL_DAMPING
     # Conservative light board magnetism (N at foot contact; real board holds pieces at 90 deg).
     "magnet_force_n": (0.10, 0.30),
     # Folding-board d|e center-hinge tent slope (deg); real board ~0.3-0.5 deg toward h-file.
     "hinge_tent_deg": (0.0, 0.55),
 }
+
+# Stage 1 as measured on the real arm on 2026-12-23 (scene 'real' of the training scripts). The old wrist
+# colours (grey instead of black) alone made seed 4 lift the push and misplace the Queen.
+REAL_QK_DR = {
+    "real_config": "qk_real_20261223.json",      # in config/: colour tables and scene camera pose
+    "brightness_jitter": 0.0,                    # replaced by photo
+    "photo": {"gain": 0.15, "gamma": (0.8, 1.25), "black": 25.0, "channel": 0.05},  # per camera
+    "board_center_m": (0.0, 0.008),              # the real board sits about 8 mm further in +y
+    "board_offset_m": (0.008, 0.009),            # +- in x and y around it
+    "camera_jitter": {"scene": (0.015, 3.0), "wrist": (0.003, 2.0)},   # +- metres, +- degrees per axis
+    "queen_target_radius_m": 0.015,
+    "p_home": 0.7,                               # real runs always start at home
+    "phase1_only": True,                         # model 1 drives the real arm only up to the hand-over
+}
+# As 'real', with a sharper render and the wrist camera pose fitted on 8 real runs (docs/qk_sim2real.md).
+REAL_SHARP_QK_DR = {**REAL_QK_DR, "real_config": "qk_real_sharp_20261223.json", "supersample": 3}
+DR_SCENES = {"default": None, "real": REAL_QK_DR, "real_sharp": REAL_SHARP_QK_DR}
 
 
 # Rolling damping on the rotational DOFs of chess piece freejoints (N*m*s/rad).
@@ -97,8 +111,11 @@ class FastFisheye84:
     RAW_W = 160
     RAW_H = 120
 
-    def __init__(self, model: mujoco.MjModel, camera_cfg: dict):
+    def __init__(self, model: mujoco.MjModel, camera_cfg: dict, supersample: int = 1):
         self.model = model
+        # supersample > 1: render and colour finer, then average down like the resized real images
+        size = IMG_SIZE * supersample
+        self.raw_w, self.raw_h = self.RAW_W * supersample, self.RAW_H * supersample
         self.cams = ("scene", "wrist")
         self.cam_ids: dict[str, int] = {}
         self.fovy_backup: dict[int, float] = {}
@@ -117,8 +134,8 @@ class FastFisheye84:
 
             # Map each 84x84 pixel center back to its corresponding 640x480 coordinate.
             u84, v84 = np.meshgrid(
-                (np.arange(IMG_SIZE, dtype=np.float32) + 0.5) * (640.0 / IMG_SIZE) - 0.5,
-                (np.arange(IMG_SIZE, dtype=np.float32) + 0.5) * (480.0 / IMG_SIZE) - 0.5,
+                (np.arange(size, dtype=np.float32) + 0.5) * (640.0 / size) - 0.5,
+                (np.arange(size, dtype=np.float32) + 0.5) * (480.0 / size) - 0.5,
             )
             dx = u84 + 0.5 - float(cx640)
             dy = v84 + 0.5 - float(cy480)
@@ -135,15 +152,15 @@ class FastFisheye84:
 
             # Wide pinhole camera fovy wide enough to cover all 84x84 corners without border clipping.
             max_tan = float(np.tan(np.max(theta))) * 1.06
-            f_pin_h = (self.RAW_H / 2.0) / max(max_tan * (480.0 / 640.0), 0.5)
-            f_pin = min(f_pin_h, (self.RAW_W / 2.0) / max(max_tan, 0.5))
-            fovy_deg = math.degrees(2.0 * math.atan((self.RAW_H / 2.0) / f_pin))
+            f_pin_h = (self.raw_h / 2.0) / max(max_tan * (480.0 / 640.0), 0.5)
+            f_pin = min(f_pin_h, (self.raw_w / 2.0) / max(max_tan, 0.5))
+            fovy_deg = math.degrees(2.0 * math.atan((self.raw_h / 2.0) / f_pin))
             model.cam_fovy[cid] = fovy_deg
 
             r_pin = f_pin * np.tan(theta)
             scale = np.where(r_px > 1e-6, r_pin / np.maximum(r_px, 1e-6), 0.0)
-            map_x = (self.RAW_W / 2.0 + dx * scale - 0.5).astype(np.float32)
-            map_y = (self.RAW_H / 2.0 + dy * scale - 0.5).astype(np.float32)
+            map_x = (self.raw_w / 2.0 + dx * scale - 0.5).astype(np.float32)
+            map_y = (self.raw_h / 2.0 + dy * scale - 0.5).astype(np.float32)
             self.maps[name] = (map_x, map_y)
 
             self.ccm[name] = np.asarray(p.get("ccm", np.eye(3)), dtype=np.float32)
@@ -162,12 +179,19 @@ class FastFisheye84:
             else:
                 self.luts[name] = None
 
+        self.photo: dict[str, list[np.ndarray]] = {}   # per-episode tables applied after the colour tables
         self._renderer: mujoco.Renderer | None = None
+
+    def set_photo(self, name: str, gain: float, gamma: float, black: float, channel: np.ndarray) -> None:
+        """Exposure change of one camera: gamma, gain per channel, lifted black level."""
+        x = np.arange(256) / 255.0
+        self.photo[name] = [np.clip(255.0 * x**gamma * gain * channel[c] + black * (1.0 - x), 0, 255).astype(np.uint8)
+                            for c in range(3)]
 
     def render_stacked(self, data: mujoco.MjData, gain: float = 1.0) -> np.ndarray:
         """Render both cameras and return stacked CHW uint8 array of shape (6, 84, 84)."""
         if self._renderer is None:
-            self._renderer = mujoco.Renderer(self.model, self.RAW_H, self.RAW_W)
+            self._renderer = mujoco.Renderer(self.model, self.raw_h, self.raw_w)
         out = []
         for name in self.cams:
             self._renderer.update_scene(data, camera=name)
@@ -181,6 +205,10 @@ class FastFisheye84:
             luts = self.luts[name]
             if luts is not None:
                 u8 = np.stack([cv2.LUT(u8[:, :, c], luts[c]) for c in range(3)], axis=2)
+            if name in self.photo:
+                u8 = np.stack([cv2.LUT(u8[:, :, c], self.photo[name][c]) for c in range(3)], axis=2)
+            if u8.shape[0] != IMG_SIZE:
+                u8 = cv2.resize(u8, (IMG_SIZE, IMG_SIZE), interpolation=cv2.INTER_AREA)
             out.append(u8)
         return np.ascontiguousarray(np.concatenate(out, axis=2).transpose(2, 0, 1))
 
@@ -388,8 +416,10 @@ class QueensKissEnv:
         self.task = task
         self.randomize = randomize
         self.render_images = render_images
-        self.p_home = p_home
         self.dr = {**DEFAULT_QK_DR, **(dr or {})}
+        self.p_home = float(self.dr.get("p_home", p_home))
+        self.phase1_only = bool(self.dr.get("phase1_only", False))
+        self.stop_step: int | None = None   # end of a phase-1-only episode, set by the caller after reset
         self.rng = np.random.default_rng(seed)
 
         self.horizon = int(task["horizon"])
@@ -436,10 +466,54 @@ class QueensKissEnv:
         self.img_shape = self.IMG_SHAPE
         self.act_dim = 6
         self.max_action = 1.0
-        self._fisheye: FastFisheye84 | None = FastFisheye84(m, self.robot.camera_cfg) if render_images else None
+        self._fisheye: FastFisheye84 | None = FastFisheye84(
+            m, self.robot.camera_cfg, int(self.dr.get("supersample", 1))) if render_images else None
         self.checker: QueensKissChecker = None  # type: ignore[assignment]
         self._gain = 1.0
+        if self.dr.get("real_config"):
+            self._load_real_config(DEFAULT_CONFIG.parent / self.dr["real_config"])
+        self._fk_data = mujoco.MjData(m)
         self.reset()
+
+    def _load_real_config(self, path: Path) -> None:
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+        x, y = np.asarray(cfg["scene_camera"]["xyaxes"], dtype=float).reshape(2, 3)
+        x = x / np.linalg.norm(x)
+        y = y - x * (x @ y)
+        y = y / np.linalg.norm(y)
+        cid = self.robot.model.camera("scene").id
+        self._cam_pos0[cid] = cfg["scene_camera"]["pos"]
+        mujoco.mju_mat2Quat(self._cam_quat0[cid], np.column_stack([x, y, np.cross(x, y)]).ravel())
+        if "wrist_camera" in cfg:
+            cid = self.robot.model.camera("wrist").id
+            rot, delta, quat = np.zeros(9), np.zeros(4), np.zeros(4)
+            mujoco.mju_quat2Mat(rot, self._cam_quat0[cid])
+            self._cam_pos0[cid] += rot.reshape(3, 3) @ (np.asarray(cfg["wrist_camera"]["shift_mm"]) / 1000)
+            turn = np.radians(cfg["wrist_camera"]["rotation_deg"])
+            angle = float(np.linalg.norm(turn))
+            mujoco.mju_axisAngle2Quat(delta, turn / angle, angle)
+            mujoco.mju_mulQuat(quat, self._cam_quat0[cid], delta)
+            self._cam_quat0[cid] = quat
+        if self._fisheye is not None:
+            self._fisheye.luts = {n: [np.asarray(t, dtype=np.uint8) for t in v] for n, v in cfg["luts"].items()}
+
+    def joint_shift(self, q5, shift_xy) -> np.ndarray:
+        """Joint change (deg) that moves the pinch point by shift_xy (m) at the same height and tilt."""
+        m, d = self.robot.model, self._fk_data
+        d.qpos[:] = self.robot.data.qpos
+
+        def fk(q):
+            d.qpos[self._arm_qadr] = self.robot.to_sim([*q.tolist(), 0.0])[:5]
+            mujoco.mj_kinematics(m, d)
+            return np.r_[d.site_xpos[self._pinch], 0.1 * d.xmat[self._link6].reshape(3, 3)[2]]
+
+        q5 = np.asarray(q5, dtype=float)
+        goal, q = fk(q5) + np.r_[shift_xy, 0.0, 0.0, 0.0, 0.0], q5.copy()
+        for _ in range(4):
+            now = fk(q)
+            jac = np.stack([(fk(q + 0.5 * np.eye(5)[i]) - now) / 0.5 for i in range(4)], axis=1)
+            q[:4] += np.linalg.lstsq(jac, goal - now, rcond=None)[0]
+        return q - q5
 
     def _joint_degrees(self) -> np.ndarray:
         return np.asarray(self.robot.from_sim(self.robot.data.qpos[self.robot.qpos]), dtype=float)
@@ -564,7 +638,7 @@ class QueensKissEnv:
             q_off = self.rng.uniform(-lim_q, lim_q, 2)
             k_off = self.rng.uniform(-lim_k, lim_k, 2)
             lim_b = self.dr["board_offset_m"]
-            b_off = self.rng.uniform(-lim_b, lim_b, 2)
+            b_off = self.rng.uniform(-np.asarray(lim_b), lim_b, 2) + np.asarray(self.dr.get("board_center_m", (0.0, 0.0)))
             m.body_pos[self._mount, :2] = self._mount_pos[:2] - b_off
             friction = float(self.rng.uniform(*self.dr["friction"]))
             m.geom_friction[self._slab, 0] = self._friction0[self._slab] * friction
@@ -592,6 +666,7 @@ class QueensKissEnv:
 
         if self.randomize:
             self._jitter_cameras()
+            self._jitter_photo()
 
         if queen_offset is not None:
             q_off = np.asarray(queen_offset, dtype=float)
@@ -606,12 +681,15 @@ class QueensKissEnv:
         d.time = 0.0
 
         self.t = 0
+        self.stop_step = None
         self.ret = 0.0
         self._success_awarded = False
         self._bystander_penalized = False
         self._pen_penalized = False
         self._history = collections.deque([self._joint_degrees()] * (latency + 1), maxlen=latency + 1)
         self.checker = QueensKissChecker(self.robot)
+        self.checker.QUEEN_TARGET_RADIUS_M = float(
+            self.dr.get("queen_target_radius_m", QueensKissChecker.QUEEN_TARGET_RADIUS_M))
         self.checker.observe()
         self._prev_pot = self._potential()
         self.episode_params = {
@@ -628,12 +706,10 @@ class QueensKissEnv:
         return self._build_obs()
 
     def _jitter_cameras(self) -> None:
-        """Random mounting error of the two cameras. Draws nothing while both ranges are 0."""
-        pos, rot = self.dr["camera_pos_m"], math.radians(self.dr["camera_rot_deg"])
-        if pos <= 0 and rot <= 0:
-            return
+        """Random mounting error of the cameras named in the DR (none by default)."""
         m = self.robot.model
-        for name in ("scene", "wrist"):
+        for name, (pos, rot_deg) in self.dr.get("camera_jitter", {}).items():
+            rot = math.radians(rot_deg)
             cid = m.camera(name).id
             m.cam_pos[cid] = self._cam_pos0[cid] + self.rng.uniform(-pos, pos, 3)
             turn = self.rng.uniform(-rot, rot, 3)
@@ -643,6 +719,17 @@ class QueensKissEnv:
                 mujoco.mju_axisAngle2Quat(delta, turn / angle, angle)
                 mujoco.mju_mulQuat(quat, self._cam_quat0[cid], delta)
                 m.cam_quat[cid] = quat
+
+    def _jitter_photo(self) -> None:
+        p = self.dr.get("photo")
+        if not p or self._fisheye is None:
+            return
+        for name in self._fisheye.cams:
+            gain = self.rng.uniform(1.0 - p["gain"], 1.0 + p["gain"])
+            gamma = float(np.exp(self.rng.uniform(*np.log(p["gamma"]))))
+            black = self.rng.uniform(0.0, p["black"])
+            channel = self.rng.uniform(1.0 - p["channel"], 1.0 + p["channel"], 3)
+            self._fisheye.set_photo(name, gain, gamma, black, channel)
 
     def step(self, action):
         a = np.asarray(action, dtype=float)
@@ -671,13 +758,17 @@ class QueensKissEnv:
             done = True
             pot = 0.0
         else:
-            done = self.t >= self.horizon
+            done = self.t >= (self.horizon if self.stop_step is None else self.stop_step)
             pot = self._potential()
 
         reward = 3.0 * (pot - self._prev_pot)
         self._prev_pot = pot
 
-        ok_now = stable and c.success()
+        if self.phase1_only:
+            checks = c.checks()
+            ok_now = stable and c.phase1_done() and checks["bystanders"] and checks["board_penetration"]
+        else:
+            ok_now = stable and c.success()
         if ok_now and not self._success_awarded:
             reward += 10.0
             self._success_awarded = True

@@ -63,7 +63,7 @@ Der erste Befehl ist ein Trockenlauf ohne Bewegung. Beide starten bei Bedarf den
 - Die Königsprüfung ist dafür gelockert (Konfidenz 35 %, Sichtbarkeit 40 %, 18 mm / 30°). Bei unsicherer Erkennung kann der Greifer danebengreifen.
 - Aufbau nachstellen: `plugin\.venv\Scripts\python.exe tools\align_setup.py` vergleicht beide Kameras live mit dem Referenzstand.
 - Arm an einem anderen Port: vorher `$env:F3A_FOLLOWER_PORT = "COM28"` setzen.
-- Training ohne diese Korrekturen (Zufallsversatz für Brett und Kamera, noch nicht gelaufen): `rl/slurm/qk_offset_submit.sh`.
+- Training ohne diese Korrekturen (Simulation mit den gemessenen Farben, Kameras und Brettlage): Ursache, Messwerte und Stand in [docs/qk_sim2real.md](docs/qk_sim2real.md).
 - Ein bereits laufender Server behält seine Einstellungen. Nach geänderten Serveroptionen das Serverfenster schließen und neu starten.
 - Wurde die Brettkamera bewegt, das Brett leeren und sie neu kalibrieren. Den ausgegebenen Profilpfad mit `-QkCalibration` übergeben:
 

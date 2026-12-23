@@ -82,6 +82,7 @@ class Waypoint:
 class QKScriptedExpert:
     """Phase 1 track replay + phase 2 IK pick-and-toss. Call reset() right after env.reset()."""
 
+    BOARD_FADE_STEPS = 25
     RELEASE_HOLD = 4          # steps the track is still followed after the Queen release
     LIFT_M = 0.060
     # Pinch height above the supporting surface. The lying King's body axis is ~13 mm up; grasping at
@@ -109,6 +110,7 @@ class QKScriptedExpert:
         self.env = env
         self.tracks = tracks or QKTracks()
         self.track_ids = track_ids
+        self.follow_board = bool(env.dr.get("phase1_only", False))   # default scene: blind replay as before
         self.last_clean_action = np.zeros(6, dtype=np.float32)
         self.track = 0
         self.mode = "track"
@@ -275,6 +277,10 @@ class QKScriptedExpert:
         if self.mode == "track":
             if t <= self.tracks.release[self.track] + self.RELEASE_HOLD:
                 cmd = self.tracks.command(self.track, t)
+                if self.follow_board:  # privileged: aim at the board where it really is
+                    cmd = cmd.copy()
+                    shift = env.joint_shift(cmd[:5], env.episode_params["board_offset_m"])
+                    cmd[:5] += min(1.0, t / self.BOARD_FADE_STEPS) * shift
                 return np.clip((cmd - env.cmd) / env.max_delta, -1.0, 1.0)
             self.mode = "lift"
             self._plan_lift()

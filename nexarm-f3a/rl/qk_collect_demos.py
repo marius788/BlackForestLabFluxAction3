@@ -81,20 +81,23 @@ def track_ids(workers: int = 8, refresh: bool = False) -> list[int]:
 
 
 # ------------------------------------------------------------------------------------------ workers
-def _init_worker(kind: str, ids: list[int], noise: float, base_seed: int, randomize: bool) -> None:
+def _init_worker(kind: str, ids: list[int], noise: float, base_seed: int, randomize: bool,
+                 scene: str = "default") -> None:
     import torch
 
     torch.set_num_threads(1)
+    from qk_env import DR_SCENES
     from qk_expert import QKScriptedExpert, QKTracks
 
+    dr = DR_SCENES[scene]
     tracks = QKTracks()
     if kind == "residual":
         from qk_residual_env import ResidualQueensKissEnv
-        env = ResidualQueensKissEnv(randomize=randomize, tracks=tracks, track_ids=ids)
+        env = ResidualQueensKissEnv(randomize=randomize, tracks=tracks, track_ids=ids, dr=dr)
         inner = env.env
     else:
         from qk_env import QueensKissEnv
-        env = QueensKissEnv(randomize=randomize)
+        env = QueensKissEnv(randomize=randomize, dr=dr)
         inner = env
     _W.update(kind=kind, env=env, inner=inner, expert=QKScriptedExpert(inner, tracks, ids), noise=noise,
               base_seed=base_seed)
@@ -109,8 +112,11 @@ def run_episode(ep: int) -> dict:
     imgs, props, acts, cleans, rews = [o["img"]], [o["prop"]], [], [], []
     done, info = False, {}
     while not done:
-        step_clean = ex.clean_action()
-        if _W["kind"] == "residual":
+        holding = getattr(env, "holding", False)
+        step_clean = np.zeros(6) if holding else ex.clean_action()
+        if holding:
+            clean = np.zeros(6)
+        elif _W["kind"] == "residual":
             clean = env.ctrl.residual_for(inner.t, inner.cmd, step_clean)
         else:
             clean = step_clean
@@ -130,11 +136,11 @@ def run_episode(ep: int) -> dict:
 
 # ------------------------------------------------------------------------------------------ main
 def collect(kind: str, n_success: int, max_episodes: int, workers: int, noise: float, seed: int,
-            randomize: bool, out: Path, ids: list[int]) -> dict:
+            randomize: bool, out: Path, ids: list[int], scene: str = "default") -> dict:
     t0 = time.time()
     episodes, n_ok, unstable = [], 0, 0
     ctx = mp.get_context("spawn")
-    with ctx.Pool(workers, initializer=_init_worker, initargs=(kind, ids, noise, seed, randomize)) as pool:
+    with ctx.Pool(workers, initializer=_init_worker, initargs=(kind, ids, noise, seed, randomize, scene)) as pool:
         for res in pool.imap_unordered(run_episode, range(max_episodes)):
             if not res["stable"]:
                 unstable += 1
@@ -172,7 +178,7 @@ def collect(kind: str, n_success: int, max_episodes: int, workers: int, noise: f
         version=DEMO_VERSION,
     )
     summary = {
-        "kind": kind, "episodes": n, "successful": n_ok, "success_rate": n_ok / max(n, 1),
+        "kind": kind, "scene": scene, "episodes": n, "successful": n_ok, "success_rate": n_ok / max(n, 1),
         "phase1_rate": float(np.mean([e["phase1"] for e in episodes])), "unstable_dropped": unstable,
         "minutes": (time.time() - t0) / 60, "noise": noise, "randomized": randomize, "track_ids": ids,
         "mean_return": float(np.mean([e["ret"] for e in episodes])),
@@ -200,12 +206,16 @@ def main():
     parser.add_argument("--noise", type=float, default=0.05, help="DART noise on the executed action")
     parser.add_argument("--seed", type=int, default=1000, help="episode RNG = [seed, episode]")
     parser.add_argument("--no-dr", action="store_true", help="nominal scene (ablation)")
+    parser.add_argument("--scene", choices=("default", "real", "real_sharp"), default="default",
+                        help="real: measured colours, cameras and board pose, phase 1 only (residual)")
     parser.add_argument("--refresh-screen", action="store_true")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    if args.scene != "default" and args.kind != "residual":
+        parser.error("--scene real* needs --kind residual")
     ids = track_ids(args.workers, args.refresh_screen)
     collect(args.kind, args.n_success, args.max_episodes, args.workers, args.noise, args.seed,
-            not args.no_dr, args.out or DEMO_FILES[args.kind], ids)
+            not args.no_dr, args.out or DEMO_FILES[args.kind], ids, args.scene)
 
 
 if __name__ == "__main__":
