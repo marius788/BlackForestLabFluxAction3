@@ -52,12 +52,18 @@ Die mitgelieferten Dateien gelten nur für das Armpaar, an dem sie gemessen wurd
 
 ```powershell
 .\run-queens-kiss.cmd -DryRun
-.\run-queens-kiss.cmd
+.\run-queens-kiss.cmd -Live
 ```
 
 Der erste Befehl ist ein Trockenlauf ohne Bewegung. Beide starten bei Bedarf den lokalen Server und speichern jeden Lauf unter `outputs\runs\`. Die echte Fahrt beginnt erst nach der Eingabe von `JA`.
 
-- `-QkPushSteps "62,70"` setzt den Stoß gegen den König tiefer an. Die Option ist in der Simulation geprüft, am echten Arm noch nicht.
+`-Live` öffnet die [Live-Ansicht im Browser](http://127.0.0.1:8000/qk/live). Sie zeigt den aktuellen Schritt, beide Kameras und die Gelenkbewegung mit Basis und Policy-Ausgabe. In Phase 2 zeigt das Messbild die erkannten Punkte, eine vergrößerte Ansicht des Griffpunkts, die Modellkonfidenz und die Entscheidung der Stabilitätsprüfung. Nach der Messung bleibt der letzte ausgewertete Frame unter **Messbild** verfügbar. Die Konfidenz gehört zur Königserkennung. Die Bewegungs-Policies liefern Aktionen und Zielpositionen.
+
+- Stand 23.12.2026, so lief es am Arm gut (Voreinstellung des Startskripts): `-QkPushSteps "62,70"` (tieferer Stoß) und `-QkPlaceShift "17,22"` (Dame um 28 mm versetzt abstellen). Beide Werte gleichen Abweichungen unseres Aufbaus aus; mit `"off"` abschalten.
+- Die Königsprüfung ist dafür gelockert (Konfidenz 35 %, Sichtbarkeit 40 %, 18 mm / 30°). Bei unsicherer Erkennung kann der Greifer danebengreifen.
+- Aufbau nachstellen: `plugin\.venv\Scripts\python.exe tools\align_setup.py` vergleicht beide Kameras live mit dem Referenzstand.
+- Arm an einem anderen Port: vorher `$env:F3A_FOLLOWER_PORT = "COM28"` setzen.
+- Training ohne diese Korrekturen (Zufallsversatz für Brett und Kamera, noch nicht gelaufen): `rl/slurm/qk_offset_submit.sh`.
 - Ein bereits laufender Server behält seine Einstellungen. Nach geänderten Serveroptionen das Serverfenster schließen und neu starten.
 - Wurde die Brettkamera bewegt, das Brett leeren und sie neu kalibrieren. Den ausgegebenen Profilpfad mit `-QkCalibration` übergeben:
 

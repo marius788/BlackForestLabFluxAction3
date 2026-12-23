@@ -7,8 +7,8 @@
            10 Hz steps, both with model 2's residual (as Phase2Env). Then the arm holds still while the
            board camera measures the King: vision.inference.NeuralPoseProvider (Multi48) on a burst of
            native 640x480 scene frames with the Stability gate (4 frames over >= 0.3 s, <= 3 mm, <= 7 deg).
-           The burst is collected first and measured afterwards, so the ~0.5 s per frame of the laptop CPU
-           does not break the gate's 0.16 s frame spacing. No valid measurement -> stop before the grasp.
+           CPU inference can start during capture. Only the selected frames enter the stability check,
+           in capture order. No valid measurement -> stop before the grasp.
            With a park pose (server --qk-park, default the training start pose) the arm first moves out of
            the camera's view of the board, measures there and returns to the lifted pose; model 2 and its
            progress counter are paused meanwhile. An abort holds the last command (the park pose).
@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -44,7 +45,8 @@ MEASURE_WINDOW_S = 0.44        # the gate keeps 0.45 s
 # (default: the training start pose), the camera measures, then the arm returns to the lifted pose and
 # model 2 goes on exactly as in Phase2Env. Joint-space min-jerk moves; lift pose -> start pose keeps every
 # arm geom >= 77 mm above the board surface (MuJoCo bounding spheres).
-PARK_SPEED_DEG_S = 35.0        # peak joint speed of the park moves
+PLACE_SHIFT_STEPS = (76, 86)   # model 1 steps over which --qk-place-shift fades in (after the push)
+PARK_SPEED_DEG_S = 100.0       # peak joint speed of the park moves
 PARK_TOL_DEG = 3.0             # max |measured - target| over the five arm joints to count as arrived
 PARK_SETTLE_STEPS = 5          # 10 Hz steps to hold the target before measuring / handing back
 PARK_TIMEOUT_STEPS = 40        # 10 Hz steps after the move without arriving -> abort
@@ -53,7 +55,11 @@ PARK_TIMEOUT_STEPS = 40        # 10 Hz steps after the move without arriving -> 
 class QKPipelineRunner:
     def __init__(self, model1: Path, model2: Path, weights: Path, calibration: Path, wait_steps: int = 12,
                  max_bursts: int = 8, grid_max_px: float = 3.0, device: str = "cpu", park=None,
-                 push_steps: tuple[int, int] | None = None):
+                 push_steps: tuple[int, int] | None = None, on_measurement_frame=None,
+                 place_shift_mm: tuple[float, float] | None = None):
+        self.place_shift = None if place_shift_mm is None else np.asarray(place_shift_mm, dtype=float) / 1000
+        if self.place_shift is not None and not np.linalg.norm(self.place_shift) <= 0.04:
+            raise ValueError("place shift: at most 40 mm")
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
         import mujoco
@@ -95,6 +101,11 @@ class QKPipelineRunner:
             self.calibration_accepted = bool(report.get("accepted"))
             self.cam = SceneCamera(report["camera"])
         self.provider = NeuralPoseProvider(str(weights), self.cam)
+        self._worker = None
+        if self.provider.net.device == "cpu" and hasattr(self.provider.net, "model"):
+            self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="king-pose")
+        self._prefetched: list[tuple[np.ndarray, Future]] = []
+        self.on_measurement_frame = on_measurement_frame
         if park is None:
             self.park = None
         else:
@@ -120,6 +131,7 @@ class QKPipelineRunner:
             self.split = int(task["phase2_split_step"])
             self.track = -1
         self.stage = "model1"
+        self.place_dq: np.ndarray | None = None
         self.cmd = np.asarray(self.m1.cmd, dtype=float).copy()
         self.t = 0
         self.t0 = 0
@@ -155,8 +167,14 @@ class QKPipelineRunner:
     def _step(self, measured, scene_rgb, wrist_rgb, now: float) -> list[list[float]]:
         if self.stage == "model1":
             if self.m1.t < self.split:
-                commands = self.m1.step(measured, scene_rgb, wrist_rgb)
+                own = measured
+                if self.place_dq is not None:  # model 1 sees the arm on its own, unshifted track
+                    own = measured.copy()
+                    own[:5] -= self._fade(self.m1.t) * self.place_dq
+                commands = self.m1.step(own, scene_rgb, wrist_rgb)
                 self.cmd, self.t = np.asarray(self.m1.cmd, dtype=float).copy(), int(self.m1.t)
+                if self.place_shift is not None and self.t > PLACE_SHIFT_STEPS[0]:
+                    commands = self._shift_place(commands)
                 return commands
             self._handover(measured)
         if self.stage in ("lift", "settle"):
@@ -228,10 +246,62 @@ class QKPipelineRunner:
             self._abort(f"{self.stage}: arm did not reach the target (max error {error:.1f} deg)")
         return [m["target"].tolist()] * FRAME_STRIDE
 
+    # ------------------------------------------------------------------ Queen placement correction
+    def _shift_place(self, commands):
+        """Move the recorded track sideways for the placement. Model 1 itself keeps its own command."""
+        if self.place_dq is None:
+            self.place_dq = self._joint_shift(np.asarray(commands[-1], dtype=float)[:5], self.place_shift)
+            self._event("place_shift", mm=np.round(self.place_shift * 1000, 1).tolist(),
+                        joints_deg=np.round(self.place_dq, 2).tolist())
+        shifted = []
+        for j, command in enumerate(commands, 1):
+            fade = self._fade(self.t - 1 + j / len(commands))
+            command = np.asarray(command, dtype=float).copy()
+            command[:5] = np.clip(command[:5] + fade * self.place_dq, self.low[:5], self.high[:5])
+            shifted.append(command.tolist())
+        return shifted
+
+    @staticmethod
+    def _fade(t) -> float:
+        first, last = PLACE_SHIFT_STEPS
+        return float(np.clip((t - first) / (last - first), 0.0, 1.0))
+
+    def _joint_shift(self, q5, shift_xy):
+        """Joint change (deg) that moves the pinch point by shift_xy at the same height and gripper tilt
+        (pan, lift, elbow, wrist flex; the wrist roll stays). Gauss-Newton on the arm model."""
+        import mujoco
+
+        env = self.shadow
+        d = env.robot.data
+        backup = d.qpos.copy()
+
+        def fk(q):
+            d.qpos[env._arm_qadr] = env.robot.to_sim([*q.tolist(), 0.0])[:5]
+            mujoco.mj_kinematics(env.robot.model, d)
+            # pinch position (m) and the gripper axes' vertical components, weighted to about 0.1 m
+            return np.r_[d.site_xpos[env._pinch], 0.1 * d.xmat[env._link6].reshape(3, 3)[2]]
+
+        try:
+            goal = fk(q5) + np.r_[shift_xy, 0.0, 0.0, 0.0, 0.0]
+            q = q5.copy()
+            for _ in range(8):
+                now = fk(q)
+                jac = np.stack([(fk(q + 0.5 * np.eye(5)[i]) - now) / 0.5 for i in range(4)], axis=1)
+                q[:4] += np.linalg.lstsq(jac, goal - now, rcond=None)[0]
+            error = float(np.linalg.norm(fk(q)[:3] - goal[:3]))
+        finally:
+            d.qpos[:] = backup
+            mujoco.mj_kinematics(env.robot.model, d)
+        if error > 0.005 or np.max(np.abs(q - q5)) > 12:
+            raise ValueError(f"place shift not reachable (error {error * 1000:.1f} mm)")
+        return q - q5
+
     # ------------------------------------------------------------------ stage 1 -> 2
     def _handover(self, measured) -> None:
         e, b = self.shadow, self.base
         self.cmd = np.asarray(self.m1.cmd, dtype=float).copy()
+        if self.place_dq is not None:
+            self.cmd[:5] = np.clip(self.cmd[:5] + self.place_dq, self.low[:5], self.high[:5])  # lift from there
         self.t = self.t0 = int(self.m1.t)
         self._sync(measured)
         b.reset()
@@ -265,19 +335,14 @@ class QKPipelineRunner:
         while now - self.frames[0][0] > MEASURE_WINDOW_S:
             self.frames.pop(0)
         if len(self.frames) < MEASURE_MIN_FRAMES or now - self.frames[0][0] < MEASURE_MIN_SPAN_S:
+            self._prefetch()
             return
-        from vision.inference import Stability
 
         burst = pick_burst(self.frames)
         tic = time.perf_counter()
         grid = float(self._grid_residual(burst[-1][1], self.cam))
         calibration_ok = self.calibration_accepted and grid < self.grid_max_px
-        self.provider.gate = Stability()
-        self.provider.last = None
-        pose = None
-        for t_frame, frame in burst:
-            pose = self.provider(frame, t_frame, calibration_ok)
-        assert pose is not None
+        pose = self._evaluate_burst(burst, grid, calibration_ok)
         self.bursts += 1
         info: dict = dict(burst=self.bursts, frames=len(burst),
                     span_s=round(burst[-1][0] - burst[0][0], 3), grid_px=round(grid, 2),
@@ -300,6 +365,44 @@ class QKPipelineRunner:
                 self._plan(point, axis)
         elif self.bursts >= self.max_bursts:
             self._abort(f"no valid King measurement in {self.bursts} bursts (last: {pose.rejection_reason})")
+
+    def _prefetch(self) -> None:
+        """Use capture time for CPU inference without queueing work behind a slow frame."""
+        if self._worker is None:
+            return
+        if self._prefetched and not self._prefetched[-1][1].done():
+            return
+        # A gap or a sliding window can discard a frame before its prediction is ready.
+        self._prefetched = [
+            (rgb, task) for rgb, task in self._prefetched if any(rgb is frame for _, frame in self.frames)
+        ]
+        if self._prefetched and self._prefetched[-1][1].result().rejection_reason:
+            return
+        rgb = self.frames[-1][1]
+        self._prefetched.append((rgb, self._worker.submit(self.provider.predict, rgb)))
+
+    def _evaluate_burst(self, burst, grid, calibration_ok):
+        from vision.inference import Stability
+
+        # Join the one possible outstanding prediction before using the same net here.
+        prefetched, self._prefetched = self._prefetched, []
+        predictions = {id(rgb): task.result() for rgb, task in prefetched}
+        self.provider.gate = Stability()
+        self.provider.last = None
+        newest = burst[-1][1]
+        last = self.provider.predict(newest)
+        predictions[id(newest)] = last
+        # An invalid final frame clears Stability regardless of any earlier predictions.
+        # A positive decision still requires the entire original burst.
+        start = len(burst) - 1 if last.rejection_reason or not calibration_ok else 0
+        for index, (t_frame, frame) in enumerate(burst[start:], start=start + 1):
+            raw = predictions.get(id(frame))
+            if raw is None:
+                raw = self.provider.predict(frame)
+            pose = self.provider.check_prediction(raw, frame, t_frame, calibration_ok)
+            if self.on_measurement_frame is not None:
+                self.on_measurement_frame(frame, pose, self.bursts + 1, index, len(burst), grid, calibration_ok)
+        return pose
 
     def _plan(self, point, axis) -> None:
         b = self.base
@@ -360,8 +463,7 @@ class QKPipelineRunner:
 
 def pick_burst(frames: list[tuple[float, np.ndarray]]) -> list[tuple[float, np.ndarray]]:
     """Four frames for the Stability gate: the newest, then the ones nearest to 0.11 / 0.22 / 0.33 s
-    earlier (spacing <= MEASURE_MAX_GAP_S, span >= 0.3 s). Four network passes instead of all buffered
-    frames keep one burst at ~2 s on the laptop CPU."""
+    earlier (spacing <= MEASURE_MAX_GAP_S, span >= 0.3 s). Fall back to the entire window if needed."""
     t_last = frames[-1][0]
     chosen = [len(frames) - 1]
     for back in (0.11, 0.22, 0.33):

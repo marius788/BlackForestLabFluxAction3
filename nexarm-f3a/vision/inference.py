@@ -7,7 +7,7 @@ from typing import Literal
 import cv2
 import numpy as np
 
-from .geometry import BOARD, GRID, LOCAL, SceneCamera, angle_error, params, support
+from .geometry import BOARD, GRID, HEIGHT, LOCAL, SceneCamera, angle_error, params, support
 from .models import Detection, Predictor
 
 
@@ -60,7 +60,13 @@ def geometry(det, cam):
         return replace(result, rejection_reason="invalid_pixels")
     name, xyz = support(cam, uv)
     if name is None:
-        return replace(result, rejection_reason="ambiguous_support")
+        # A King lying across the rim fits neither support cleanly. Go by its middle instead of giving up:
+        # on the 324 mm board it rests on the board surface, further out on the table (up to ~2 cm error).
+        board = cam.backproject(uv, BOARD["surface_z"] + HEIGHT)
+        on_board = np.max(abs(board[1, :2] - BOARD["center_xy"])) < 0.162
+        name, xyz = ("board", board) if on_board else ("table", cam.backproject(uv, HEIGHT))
+        if not np.isfinite(xyz).all():
+            return replace(result, rejection_reason="ambiguous_support")
     diff = xyz[2, :2] - xyz[0, :2]
     length = np.linalg.norm(diff)
     if length < 0.001:
@@ -77,13 +83,13 @@ def geometry(det, cam):
     ang = float(np.degrees(np.sqrt(normal @ (cov[0] + cov[2]) @ normal) / length))
     middle = xyz[0, :2] + diff * (LOCAL[1] - LOCAL[0]) / (LOCAL[2] - LOCAL[0])
     reason = None
-    if det.confidence < 0.60:
+    if det.confidence < 0.35:
         reason = "low_confidence"
-    elif min(det.visibility) < 0.6:
+    elif min(det.visibility) < 0.4:
         reason = "occluded"
     elif abs(length - (LOCAL[2] - LOCAL[0])) > 0.013 or np.linalg.norm(middle - xyz[1, :2]) > 0.008:
         reason = "shape"
-    elif pos > 9 or ang > 14:
+    elif pos > 18 or ang > 30:  # dark King far on the rim: up to 16 mm and 29 deg
         reason = "uncertain"
     elif np.linalg.norm(xyz[1, :2]) > 0.47:
         reason = "out_of_reach"
@@ -139,9 +145,13 @@ class ImageProvider:
     def __call__(self, rgb, t, calibration_ok):
         if rgb.shape != (480, 640, 3):
             raise ValueError("expected 640x480 RGB")
+        return self.check_prediction(self.predict(rgb), rgb, t, calibration_ok)
+
+    def check_prediction(self, pose, rgb, t, calibration_ok):
+        """Apply the time gate in capture order, even when predictions were computed ahead."""
         duplicate = self.last is not None and np.array_equal(rgb, self.last)
         self.last = rgb.copy()
-        return self.gate.update(self.predict(rgb), t, calibration_ok, duplicate)
+        return self.gate.update(pose, t, calibration_ok, duplicate)
 
 
 class NeuralPoseProvider(ImageProvider):

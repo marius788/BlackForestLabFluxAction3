@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -76,6 +78,81 @@ def test_residual_regulariser_pulls_actor_to_zero():
     assert "res_reg" in stats and after < 0.5 * before
     plain = make_agent(8, 2, residual_policy(5, 2), res_reg=0.0)
     assert "res_reg" not in plain.update(batch, train_actor=True)       # 0 = the unchanged SACAgent update
+
+
+@pytest.fixture
+def measurement_runner():
+    pytest.importorskip("cv2")
+    from qk_pipeline import QKPipelineRunner
+    from vision.inference import ImageProvider, KingPoseEstimate
+
+    pose = KingPoseEstimate(
+        True, "lying", (), (), .95, 1., grasp_xyz_m=(.04, -.28, .034), axis_xy=(1., 0.), angle_deg=0.,
+        position_uncertainty_mm=2., angle_uncertainty_deg=3., surface="board",
+    )
+
+    class Provider(ImageProvider):
+        def predict(self, rgb):
+            marker = int(rgb[0, 0, 0])
+            self.calls.append(marker)
+            if marker == 0:
+                return replace(pose, state="standing", rejection_reason="standing")
+            return pose
+
+    runner = object.__new__(QKPipelineRunner)
+    runner.provider = Provider()
+    runner.provider.calls = []
+    runner._prefetched = []
+    runner.bursts = 0
+    runner.on_measurement_frame = None
+    return runner
+
+
+@pytest.mark.parametrize("markers,calibrated,reason", [
+    ([1, 2, 3, 4], True, None),
+    ([1, 2, 3, 0], True, "standing"),
+    ([1, 2, 3, 4], False, "calibration"),
+    ([1, 0, 3, 4], True, "settling"),
+    ([1, 2, 3, 3], True, "duplicate_or_timestamp"),
+    ([1, 0, 3, 4, 5, 6], True, None),
+])
+def test_optimized_burst_matches_chronological_gate(measurement_runner, markers, calibrated, reason):
+    runner = measurement_runner
+    burst = [(i * .1, np.full((480, 640, 3), marker, np.uint8)) for i, marker in enumerate(markers)]
+    for t, frame in burst:
+        expected = runner.provider(frame, t, calibrated)
+    runner.provider.calls.clear()
+    published = []
+    runner.on_measurement_frame = lambda rgb, pose, n, i, total, grid, ok: published.append((i, int(rgb[0, 0, 0])))
+    result = runner._evaluate_burst(burst, 1., calibrated)
+    assert result == expected and result.rejection_reason == reason
+    if reason in ("standing", "calibration"):
+        assert runner.provider.calls == [markers[-1]]
+        assert published == [(len(markers), markers[-1])]
+    else:
+        assert published == list(enumerate(markers, 1))
+
+
+def test_capture_overlaps_inference_and_discards_frames_after_a_gap(measurement_runner):
+    runner = measurement_runner
+    runner.frames = []
+    runner.stage = "measure"
+    runner.events = []
+    runner.park = None
+    runner.cam = runner.provider.cam
+    runner.calibration_accepted = True
+    runner.grid_max_px = 3.
+    runner._grid_residual = lambda frame, cam: 1.
+    planned = []
+    runner._plan = lambda point, axis: planned.append(point)
+    with ThreadPoolExecutor(max_workers=1) as runner._worker:
+        for t, marker in [(0., 0), (.3, 1), (.35, 1), (.41, 2), (.52, 3), (.63, 4)]:
+            runner._measure(np.full((480, 640, 3), marker, np.uint8), t)
+            if runner._prefetched:
+                runner._prefetched[-1][1].result(timeout=2)
+    assert runner.provider.calls == [0, 1, 2, 3, 4]
+    assert len(planned) == 1 and runner.measurement["valid"]
+    assert not runner._prefetched
 
 
 # ------------------------------------------------------------------------------------------ simulator

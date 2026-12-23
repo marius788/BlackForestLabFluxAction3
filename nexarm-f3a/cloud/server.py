@@ -38,6 +38,7 @@ decide explicitly, e.g. --joint-map for the base checkpoint on the NexArm. /heal
 """
 
 import argparse
+import asyncio
 import base64
 import io
 import json
@@ -45,9 +46,11 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image
 from pydantic import BaseModel, Field
 
@@ -258,36 +261,49 @@ class QKPipelineModel:
 
     def __init__(self, model1: Path, model2: Path, weights: Path, calibration: Path, wait_steps: int = 12,
                  grid_max_px: float = 3.0, max_bursts: int = 8, log_path: Path | None = None, park=None,
-                 push_steps=None):
+                 push_steps=None, place_shift=None):
         if str(RL_DIR) not in sys.path:
             sys.path.insert(0, str(RL_DIR))
+        from qk_live import QKLiveMonitor
         from qk_pipeline import QKPipelineRunner
 
+        self.live = QKLiveMonitor()
         self.runner = QKPipelineRunner(model1, model2, weights, calibration, wait_steps=wait_steps,
                                        max_bursts=max_bursts, grid_max_px=grid_max_px, park=park,
-                                       push_steps=push_steps)
+                                       push_steps=push_steps, on_measurement_frame=self.live.measurement_frame,
+                                       place_shift_mm=place_shift)
         push_text = "off" if push_steps is None else f"{push_steps[0]}-{push_steps[1]}"
         park_text = "off" if park is None else ",".join(f"{v:.1f}" for v in park)
         self.name = (f"qk pipeline: model 1 {Path(model1).parent.name}/{Path(model1).name}, "
                      f"vision {Path(weights).name}, model 2 {Path(model2).parent.name}/{Path(model2).name}, "
-                     f"park {park_text}, low push {push_text} (cpu)")
+                     f"park {park_text}, low push {push_text}, "
+                     f"place shift {'off' if place_shift is None else place_shift} mm (cpu)")
         self.task: str | None = None
         self.log_path = log_path
         self.episode = 0
         self._logged = 0
 
-    def predict(self, request: PredictRequest) -> list[list[float]]:
+    def predict(self, request: PredictRequest, *, monitor: bool = False) -> list[list[float]]:
         frame = request.frames[-1]
         # The client's first plan carries a single frame (with --history 2 every later one carries two).
         if len(request.frames) == 1 or request.task != self.task or not self.runner.started:
             self._new_episode(request.task, frame.state)
+        if monitor:
+            self.live.begin(self.episode, self.runner, frame)
+        started = time.perf_counter()
+        commands, error = None, None
         try:
             commands = self.runner.step(
                 frame.state, decode_image_uint8(frame.image_scene), decode_image_uint8(frame.image_wrist)
             )
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
+        except Exception as exc:
+            error = str(exc)
+            if isinstance(exc, ValueError):
+                raise HTTPException(422, error) from exc
+            raise
         finally:
+            if monitor:
+                self.live.finish(self.runner, commands, time.perf_counter() - started, error)
             self._flush_events()
         return commands
 
@@ -435,6 +451,7 @@ def create_app(
             "model": model.name if model else None,
             "error": state["error"],
             "warmup_s": state["warmup_s"],
+            "qk_live": "/qk/live" if isinstance(model, QKPipelineModel) else None,
             # None: commands and states are in the robot frame; otherwise the mapping in use.
             # Known before the model has loaded, so a client asking early gets the right frame.
             "joint_map": joint_frame
@@ -448,8 +465,33 @@ def create_app(
             raise HTTPException(503, f"model is {state['status']}")
         start = time.perf_counter()
         with lock:
-            commands = state["model"].predict(request)
+            model = state["model"]
+            if isinstance(model, QKPipelineModel):
+                commands = model.predict(request, monitor=True)
+            else:
+                commands = model.predict(request)
         return PredictResponse(commands=commands, seconds=time.perf_counter() - start)
+
+    @app.get("/qk/live", include_in_schema=False)
+    def qk_live_page():
+        path = Path(__file__).with_name("qk_live.html")
+        if not path.is_file():
+            raise HTTPException(404, "Queens Kiss live view unavailable")
+        return FileResponse(path, media_type="text/html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/qk/live/state", include_in_schema=False)
+    async def qk_live_state(
+        camera: Literal["auto", "scene", "wrist", "measurement"] = "auto", frame_id: str = "", after: str = ""
+    ):
+        status, model = state["status"], state["model"]
+        if status != "ready":
+            data = {"status": status, "reason": state["error"]}
+        elif isinstance(model, QKPipelineModel):
+            # Keep waiting viewers out of FastAPI's worker pool used for /predict.
+            data = await asyncio.to_thread(model.live.read, camera, frame_id, after)
+        else:
+            data = {"status": "unavailable"}
+        return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
     return app
 
@@ -508,6 +550,8 @@ def main():
         "'start' (start_pose of config/joint_limits_qk.json, default), 'off' (measure above e5) or "
         "'pan,lift,elbow,wrist_flex,wrist_roll' in degrees",
     )
+    parser.add_argument("--qk-place-shift", default="off",
+                        help="pipeline: move the Queen placement by 'dx,dy' mm in the board frame")
     parser.add_argument(
         "--qk-push-steps",
         default="off",
@@ -560,6 +604,16 @@ def main():
         if not 0 <= first < last:
             parser.error("--qk-push-steps: needs 0 <= A < B")
         args.qk_push_steps = (first, last)
+    if args.qk_place_shift == "off":
+        args.qk_place_shift = None
+    else:
+        try:
+            x, y = (float(v) for v in args.qk_place_shift.split(","))
+        except ValueError:
+            parser.error("--qk-place-shift: 'off' or 'dx,dy' in mm")
+        if args.qk_model2 is None or not (x * x + y * y) ** 0.5 <= 40:
+            parser.error("--qk-place-shift needs --qk-model2 and at most 40 mm")
+        args.qk_place_shift = (x, y)
     if args.qk_model2 is not None:
         if args.qk_policy is None:
             parser.error("--qk-model2 needs --qk-policy (model 1)")
@@ -615,6 +669,7 @@ def main():
                 wait_steps=args.qk_wait_steps, grid_max_px=args.qk_grid_max, max_bursts=args.qk_max_bursts,
                 log_path=Path("outputs/qk_pipeline_events.jsonl"), park=args.qk_park,
                 push_steps=args.qk_push_steps,
+                place_shift=args.qk_place_shift,
             )
         if args.qk_policy is not None:
             return QKVisionModel(args.qk_policy, push_steps=args.qk_push_steps)

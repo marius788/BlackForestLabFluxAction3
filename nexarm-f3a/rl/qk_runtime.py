@@ -97,11 +97,15 @@ class QKVisionPolicyRunner:
             raise RuntimeError("call reset() first")
         if self.done:
             return [self.cmd.tolist()] * FRAME_STRIDE
-        action = self.policy.act(self.observation(measured, scene_rgb, wrist_rgb), self.device)
+        obs = self.observation(measured, scene_rgb, wrist_rgb)
+        action = self.policy.act(obs, self.device)
         if action.shape != (6,) or not np.isfinite(action).all():
             raise ValueError("Invalid joint action from policy")
         action = np.clip(action, -1.0, 1.0)
+        self.last_policy_action = action
+        self.last_base_step = None
         if self.ctrl is not None:
+            self.last_base_step = obs["prop"][-6:]
             action = self.ctrl.step(self.t, self.cmd, action)
         new = np.clip(self.cmd + action * self.max_delta, self.low, self.high)
         commands = [(self.cmd + (new - self.cmd) * k / FRAME_STRIDE).tolist() for k in range(1, FRAME_STRIDE + 1)]

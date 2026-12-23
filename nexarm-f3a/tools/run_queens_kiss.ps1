@@ -2,9 +2,10 @@ param(
     [string]$QkPolicy = "policies/queens_kiss_v2/qk_residual/seed4/policy.pt",
     [string]$QkModel2 = "policies/queens_kiss_v2/qk_p2_residual/seed0/policy.pt",
     [string]$QkVisionWeights = "policies/queens_kiss_v2/vision/julius_b_e003.pt",
-    [string]$QkCalibration = "vision/configs/scene_20261222_julius_empty_2.json",
+    [string]$QkCalibration = "vision/configs/scene_20261223_1848_empty.json",
     [string]$QkPark = "start",
-    [string]$QkPushSteps = "off",
+    [string]$QkPushSteps = "62,70",
+    [string]$QkPlaceShift = "17,22",
     [string]$ServerUrl = "http://127.0.0.1:8000",
     [string]$Task = "Queens Kiss",
     [string]$JointLimits = "config\joint_limits_qk.json",
@@ -22,6 +23,7 @@ param(
     [switch]$ServerOnly,
     [switch]$ClientOnly,
     [switch]$DryRun,
+    [switch]$Live,
     [switch]$Once
 )
 
@@ -98,7 +100,8 @@ if ($null -ne $health -and $health.status -eq "ready") {
             "--qk-vision-weights " + (Quote-PsSingle $QkVisionWeights) + " " +
             "--qk-calibration " + (Quote-PsSingle $QkCalibration) + " " +
             "--qk-park " + (Quote-PsSingle $QkPark) + " " +
-            "--qk-push-steps " + (Quote-PsSingle $QkPushSteps)
+            "--qk-push-steps " + (Quote-PsSingle $QkPushSteps) + " " +
+            "--qk-place-shift " + (Quote-PsSingle $QkPlaceShift)
     ) -join "; "
 
     Start-Process -FilePath "powershell.exe" -WorkingDirectory $RootDir -ArgumentList @(
@@ -137,6 +140,20 @@ if ($null -ne $health -and $health.status -eq "ready") {
     }
 }
 
+if ($health.qk_live) {
+    $liveUrl = $ServerUrl.TrimEnd('/') + $health.qk_live
+    Write-Host "Live-Ansicht: $liveUrl" -ForegroundColor Cyan
+    if ($Live) {
+        try {
+            Start-Process $liveUrl
+        } catch {
+            Write-Warning "Browser konnte nicht geoeffnet werden. Link manuell aufrufen: $liveUrl"
+        }
+    }
+} elseif ($Live) {
+    Write-Warning "Der laufende Server meldet keine Queens-Kiss-Live-Ansicht. Bei einem alten Server das Serverfenster schliessen und neu starten."
+}
+
 if ($ServerOnly) {
     exit 0
 }
@@ -170,6 +187,7 @@ while ($true) {
 
     & $launcherPath `
         --task $Task `
+        --url $ServerUrl `
         --joint-limits $JointLimits `
         --duration $Duration `
         --timeout $Timeout `

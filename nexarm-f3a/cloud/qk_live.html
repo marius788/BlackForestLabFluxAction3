@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Queens Kiss · Live</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1018; --panel: #101823; --line: #233243;
+      --text: #ecf2fa; --muted: #a3b4c7; --signal: #74efd7; --green: #b5ef95;
+      --yellow: #ffc680; --red: #ff9a98; --blue: #a5baff;
+      --mono: "Cascadia Mono", Consolas, monospace;
+      font: 15px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; color: var(--text); background: radial-gradient(ellipse at 85% 0, #162637 0, var(--bg) 57%); }
+    main { max-width: 1480px; min-height: 100vh; padding: 30px clamp(16px, 4vw, 56px) 38px; margin: auto; }
+    header, .bar, .readout, .camera-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    h1, h2, p, ol, dl, dd { margin: 0; }
+    h1 { font-size: clamp(39px, 5.2vw, 66px); letter-spacing: -.07em; line-height: .98; font-weight: 650; }
+    h2 { font-size: 1rem; font-weight: 650; }
+    .muted, dt { color: var(--muted); }
+    .numbers, td { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+    .robot-name { color: var(--signal); font: .77rem var(--mono); letter-spacing: .17em; margin: 0 0 8px 3px; }
+    .status { display: inline-flex; align-items: center; gap: 9px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 6px; white-space: nowrap; font: .84rem var(--mono); color: var(--muted); background: #0a1320; }
+    .status::before { content: ""; width: 7px; height: 7px; background: currentColor; border-radius: 50%; box-shadow: 0 0 11px currentColor; }
+    [data-tone="good"] { color: var(--green); }
+    [data-tone="warn"] { color: var(--yellow); }
+    [data-tone="bad"] { color: var(--red); }
+    .phases { list-style: none; padding: 0; margin: 25px 0 13px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--line); }
+    .phases li { padding: 10px 13px; background: #101925; color: var(--muted); box-shadow: inset 0 -2px transparent; font-size: .9rem; }
+    .phases .active { color: var(--signal); background: #122a32; box-shadow: inset 0 -2px var(--signal); }
+    .phases li span { font: .8rem var(--mono); margin-right: 9px; opacity: .85; }
+    .phases button { width: 100%; text-align: left; font-size: inherit; padding: 0; color: inherit; }
+    .runline { min-height: 25px; margin: 0 1px 11px; flex-wrap: wrap; font-size: .85rem; }
+    #stage { font-weight: 620; }
+    #problem { color: var(--red); margin: 0 0 12px; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1.74fr) minmax(350px, 1fr); gap: 16px; align-items: start; }
+    .card { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); min-width: 0; box-shadow: 0 12px 30px #03091055; }
+    .card .bar { padding: 13px 15px; flex-wrap: wrap; }
+    .tabs { display: flex; gap: 3px; flex-wrap: wrap; }
+    button { color: var(--muted); font: inherit; font-size: .82rem; background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 4px 8px; cursor: pointer; }
+    button:hover { color: var(--text); }
+    button[aria-pressed="true"] { background: #1a3040; color: var(--signal); border-color: #2a4a58; }
+    :focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+    .media { position: relative; aspect-ratio: 4 / 3; background: #080f18; display: grid; place-items: center; border-block: 1px solid var(--line); }
+    .media > canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+    .detail { position: absolute; top: 14px; right: 14px; width: clamp(130px, 24%, 200px); margin: 0; padding: 4px; border: 1px solid #73efd7a0; border-radius: 8px; background: #0d1824f2; box-shadow: 0 8px 25px #060b18a0; }
+    .detail canvas { display: block; width: 100%; height: auto; border-radius: 4px; }
+    .detail figcaption { padding: 4px 5px 2px; color: var(--signal); font: .73rem var(--mono); }
+    .camera-footer { flex-wrap: wrap; min-height: 46px; padding: 9px 15px; color: var(--muted); font-size: .82rem; }
+    .camera-tools { display: flex; gap: 13px; }
+    .camera-footer label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    input { accent-color: var(--signal); }
+    aside { display: grid; gap: 16px; }
+    aside .card { padding: 14px 15px; }
+    .readout { margin: 10px 0 9px; }
+    .readout .classification { font-size: clamp(24px, 3vw, 38px); letter-spacing: -.055em; font-weight: 620; line-height: 1.05; }
+    #decision { margin-top: 7px; font-size: .86rem; }
+    .confidence-ring { --score: 0%; display: grid; place-items: center; width: 104px; height: 104px; flex: 0 0 auto; border-radius: 50%; background: conic-gradient(var(--signal) var(--score), #263646 0); }
+    .confidence-ring > div { display: grid; place-content: center; text-align: center; border-radius: 50%; width: 96px; height: 96px; background: var(--panel); }
+    .confidence-ring strong { font-size: 1.36rem; letter-spacing: -.085em; line-height: 1.1; font-weight: 600; }
+    .confidence-ring span, #measurement-note, .fine { font-size: .78rem; }
+    #measurement-note { margin-top: 4px; max-width: 28ch; }
+    .metrics { grid-template-columns: 1fr 1fr; display: grid; gap: 11px 9px; border-top: 1px solid var(--line); margin-top: 11px; padding-top: 11px; font-size: .82rem; }
+    .metrics dt { font: .72rem/1.4 "Segoe UI", system-ui, sans-serif; }
+    .legend { display: flex; flex-wrap: wrap; gap: 12px; padding-top: 10px; font-size: .78rem; color: var(--muted); }
+    .legend span::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--dot); margin-right: 5px; }
+    table { border-collapse: collapse; width: 100%; margin: 6px 0 7px; font-size: .82rem; }
+    th, td { padding: 5px 0 5px 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+    tr > :first-child { padding-left: 0; text-align: left; }
+    th { color: var(--muted); font-weight: 500; }
+    td:nth-child(2) { color: var(--blue); }
+    td:nth-child(3) { color: var(--signal); }
+    td[data-motion] { position: relative; padding-bottom: 9px; }
+    td[data-motion]::before { position: absolute; content: ""; left: 7px; right: 0; bottom: 4px; height: 2px; background: linear-gradient(90deg, transparent 49%, #567085 49% 51%, transparent 51%), linear-gradient(90deg, #25364a var(--from), currentColor var(--from) var(--to), #25364a var(--to)); }
+    @media (max-width: 850px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 440px) { .phases li { padding: 8px; font-size: .78rem; } .phases li span { display: block; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div><p class="robot-name">NEXARM F3A</p><h1>Queens Kiss</h1></div>
+    <p class="status" id="connection" role="status">Verbinde …</p>
+  </header>
+  <ol class="phases" aria-label="Phasen der Policy">
+    <li id="phase-1"><span>1</span>Dame bewegen</li>
+    <li id="phase-2"><span>2</span>König einmessen</li>
+    <li id="phase-3"><span>3</span>Greifen und werfen</li>
+  </ol>
+  <div class="bar runline">
+    <p id="stage">Warte auf den Roboter-Client</p>
+    <p class="muted numbers" id="run"></p>
+  </div>
+  <p class="fine" id="problem" hidden></p>
+  <div class="layout">
+    <section class="card" aria-labelledby="camera-title">
+      <div class="bar">
+        <h2 id="camera-title">Kamerabild</h2>
+        <div class="tabs" role="group" aria-label="Bildquelle">
+          <button type="button" data-camera="auto" aria-pressed="true">Auto</button>
+          <button type="button" data-camera="scene" aria-pressed="false">Brett</button>
+          <button type="button" data-camera="wrist" aria-pressed="false">Hand</button>
+          <button type="button" data-camera="measurement" aria-pressed="false">Messbild</button>
+        </div>
+      </div>
+      <div class="media">
+        <canvas id="image" aria-label="Kamerabild mit optional markierten Königspunkten" role="img" hidden></canvas>
+        <figure class="detail" id="detail" hidden>
+          <canvas id="zoom" width="200" height="137" role="img" aria-label="Vergrößerung um den vermuteten Griffpunkt"></canvas>
+          <figcaption>Griffpunkt · Detail</figcaption>
+        </figure>
+        <p class="muted" id="image-placeholder">Warte auf ein Kamerabild</p>
+      </div>
+      <div class="camera-footer">
+        <span id="source">–</span>
+        <div class="camera-tools" id="overlay-control" hidden>
+          <label><input type="checkbox" id="detail-toggle" checked> Detail</label>
+          <label><input type="checkbox" id="overlay" checked> Markierungen</label>
+        </div>
+      </div>
+    </section>
+    <aside>
+      <section class="card" aria-labelledby="vision-title">
+        <h2 id="vision-title">Königserkennung</h2>
+        <div class="readout">
+          <div>
+            <p class="classification" id="king-state">–</p>
+            <p id="decision">Warte auf Phase 2</p>
+            <p class="muted" id="measurement-note" hidden></p>
+          </div>
+          <div class="confidence-ring" id="confidence-ring">
+            <div><strong class="numbers" id="confidence">–</strong><span class="muted">Konfidenz</span></div>
+          </div>
+        </div>
+        <dl class="metrics numbers" id="metrics" hidden>
+          <div><dt>Bildserie</dt><dd id="burst">–</dd></div>
+          <div><dt>Modellpräsenz</dt><dd id="presence">–</dd></div>
+          <div><dt>Griffpunkt XYZ</dt><dd id="grasp">–</dd></div>
+          <div><dt>Längsachse</dt><dd id="angle">–</dd></div>
+          <div><dt>Unsicherheit</dt><dd id="uncertainty">–</dd></div>
+          <div><dt>Brettkalibrierung</dt><dd id="grid">–</dd></div>
+        </dl>
+        <div class="legend" id="legend" hidden>
+          <span style="--dot:var(--blue)">Fuß</span><span style="--dot:var(--signal)">Griffpunkt</span><span style="--dot:var(--yellow)">Krone</span>
+        </div>
+      </section>
+      <section class="card" aria-labelledby="action-title">
+        <h2 id="action-title">Arm und Policy</h2>
+        <p class="fine muted" id="policy">Warte auf Inferenzdaten</p>
+        <table aria-label="Gelenke, Policy-Ausgabe und Zielposition">
+          <thead><tr><th>Gelenk</th><th>Basis</th><th id="output-title">Policy</th><th>Ist</th><th>Ziel</th></tr></thead>
+          <tbody id="joints"></tbody>
+        </table>
+        <p class="fine muted">Basis und Policy-Ausgabe sind normiert (−1 bis +1).</p>
+      </section>
+    </aside>
+  </div>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const text = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value; };
+  const formats = [0, 1, 2].map(decimals => new Intl.NumberFormat("de-DE", {
+    minimumFractionDigits: decimals, maximumFractionDigits: decimals
+  }));
+  const number = (value, decimals = 1) => value == null ? "–" : formats[decimals].format(value);
+  const unit = (value, suffix, decimals = 1) => value == null ? "–" : `${number(value, decimals)}${suffix}`;
+  const stages = {
+    model1: [1, "Modell 1 · Dame greifen, stoßen und abstellen"],
+    lift: [2, "Arm anheben"], settle: [2, "Arm hält still"], park_out: [2, "Zur Parkpose fahren"],
+    measure: [2, "König einmessen"], park_back: [2, "Von der Parkpose zurückfahren"],
+    model2: [3, "Modell 2 · König greifen und werfen"], done: [3, "Policy-Horizont erreicht"],
+    abort: [0, "Pipeline abgebrochen"]
+  };
+  const waypoints = {
+    lift: "Arm anheben", down0: "Anfahrt", down1: "Absenken · 2", down2: "Absenken · 3",
+    close: "Greifer schließen", lift_king: "König anheben", windup: "Ausholen", swing: "Werfen",
+    release: "Greifer öffnen", hold: "Pose halten", abort: "Abbruch"
+  };
+  const states = { standing: "Stehend", lying: "Liegend", absent: "Nicht gefunden", unknown: "Unklar" };
+  const reasons = {
+    standing: "Der König steht.", absent: "Kein König erkannt.", unknown: "Königslage unklar.",
+    calibration: "Brettkalibrierung außerhalb der Toleranz.", ambiguous_support: "Auflagefläche unklar.",
+    invalid_pixels: "Ungültige Bildpunkte.", degenerate: "Längsachse nicht bestimmbar.",
+    low_confidence: "Modellkonfidenz zu niedrig.", occluded: "Königspunkte teilweise verdeckt.",
+    shape: "Punkte passen nicht zur Königsform.", uncertain: "Pose zu unsicher.",
+    out_of_reach: "Griffpunkt außerhalb der Reichweite.", moving: "Königspose schwankt zwischen Bildern.",
+    duplicate_or_timestamp: "Bild wiederholt oder Zeitstempel ungültig.", settling: "Noch zu wenige stabile Bilder."
+  };
+  const jointCells = ["Schwenk", "Schulter", "Ellbogen", "Handgelenk", "Drehung", "Greifer"].map(name => {
+    const row = $("joints").insertRow();
+    const label = document.createElement("th");
+    label.scope = "row";
+    label.textContent = name;
+    row.append(label);
+    return Array.from({length: 4}, () => row.insertCell());
+  });
+  const canvas = $("image");
+  const ctx = canvas.getContext("2d");
+  const zoom = $("zoom");
+  const zoomCtx = zoom.getContext("2d");
+  let camera = "auto";
+  let picture = null;
+  let frameId = "";
+  let overlay = null;
+
+  for (const button of document.querySelectorAll("[data-camera]")) {
+    button.addEventListener("click", () => {
+      camera = button.dataset.camera;
+      for (const tab of document.querySelectorAll("[data-camera]")) tab.setAttribute("aria-pressed", tab === button);
+    });
+  }
+  $("overlay").addEventListener("change", () => {
+    $("legend").hidden = !overlay?.uv.length || !$("overlay").checked;
+    draw();
+  });
+  $("detail-toggle").addEventListener("change", draw);
+
+  function draw() {
+    if (!picture) return;
+    if (canvas.width !== picture.naturalWidth || canvas.height !== picture.naturalHeight) {
+      canvas.width = picture.naturalWidth;
+      canvas.height = picture.naturalHeight;
+    }
+    ctx.drawImage(picture, 0, 0);
+    const uv = overlay?.uv.map(point => point.every(Number.isFinite) && point[0] >= 0 && point[1] >= 0
+      && point[0] < canvas.width && point[1] < canvas.height ? point : null) ?? [];
+    const grip = uv[1];
+    const showDetail = Boolean(grip && $("detail-toggle").checked);
+    $("detail").hidden = !showDetail;
+    if ($("overlay").checked && uv.length) drawKeypoints(uv);
+    if (showDetail) {
+      const width = Math.min(canvas.width, 125);
+      const height = Math.min(canvas.height, width * zoom.height / zoom.width);
+      const x = Math.max(0, Math.min(grip[0] - width / 2, canvas.width - width));
+      const y = Math.max(0, Math.min(grip[1] - height / 2, canvas.height - height));
+      zoomCtx.drawImage(canvas, x, y, width, height, 0, 0, zoom.width, zoom.height);
+    }
+  }
+
+  function drawKeypoints(uv) {
+    if (uv[0] && uv[2]) {
+      ctx.beginPath();
+      ctx.moveTo(...uv[0]);
+      ctx.lineTo(...uv[2]);
+      ctx.strokeStyle = "#0a131f";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.strokeStyle = "#74efd7";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    const colors = ["#a5baff", "#74efd7", "#ffc680"];
+    uv.forEach((point, i) => {
+      if (!point) return;
+      ctx.beginPath();
+      ctx.arc(...point, i === 1 ? 6 : 5, 0, 2 * Math.PI);
+      ctx.strokeStyle = "#0a131f";
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      ctx.strokeStyle = colors[i];
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      if (overlay.visibility[i] >= .6) {
+        ctx.fillStyle = colors[i];
+        ctx.fill();
+      }
+    });
+  }
+
+  function vision(data) {
+    const m = data.measurement;
+    text("vision-title", m && data.stage !== "measure" ? "Letzte Königsmessung" : "Königserkennung");
+    text("confidence", unit(m?.confidence == null ? null : m.confidence * 100, " %", 1));
+    $("confidence-ring").style.setProperty("--score", `${Math.min(1, Math.max(0, m?.confidence ?? 0)) * 100}%`);
+    text("king-state", states[m?.state] ?? m?.state ?? "–");
+    $("metrics").hidden = !m;
+    $("measurement-note").hidden = !m?.reason;
+    $("decision").dataset.tone = m?.valid ? "good" : m && m.index === m.total ? "bad" : "";
+    text("decision", !m ? (data.stage === "measure" ? "Sammle Bilder …" : "Warte auf Phase 2")
+      : m.valid ? "Messung akzeptiert" : m.index === m.total ? "Messung abgelehnt" : "Bildserie wird geprüft");
+    if (!m) return;
+    text("measurement-note", reasons[m.reason] ?? m.reason ?? "");
+    text("presence", unit(m.presence == null ? null : m.presence * 100, " %", 0));
+    text("burst", `${m.burst} / ${data.max_bursts} · Bild ${m.index} / ${m.total}`);
+    text("grasp", m.xyz_mm ? `${m.xyz_mm.map(v => number(v)).join(" / ")} mm` : "–");
+    text("angle", unit(m.angle_deg, "°"));
+    text("uncertainty", m.sigma_mm == null ? "–" : `±${number(m.sigma_mm)} mm / ±${number(m.sigma_deg)}°`);
+    text("grid", m.grid_px == null ? "Keine Brettkanten" : `${number(m.grid_px)} / ${number(data.grid_limit_px)} px`);
+    $("grid").dataset.tone = m.calibration_ok ? "" : "bad";
+  }
+
+  function telemetry(data) {
+    const action = data.action;
+    const waypoint = waypoints[action?.waypoint];
+    const model = action?.model === "model1" ? "Modell 1" : action ? "Modell 2" : "";
+    const timing = unit(data.seconds == null ? null : data.seconds * 1000, " ms", 0);
+    const holding = !action && data.stage === "measure" ? "Arm hält die Messpose" : "";
+    text("policy", [model, waypoint, holding, data.seconds == null ? "" : `${timing} Inferenz`].filter(Boolean).join(" · ")
+      || "Warte auf Inferenzdaten");
+    text("output-title", action?.base ? "Korrektur" : "Policy");
+    jointCells.forEach((cells, i) => {
+      const suffix = i === 5 ? " %" : "°";
+      const base = action?.base?.[i];
+      const correction = action?.output?.[i];
+      motionCell(cells[0], base);
+      motionCell(cells[1], correction);
+      cells[2].textContent = unit(data.measured?.[i], suffix);
+      cells[3].textContent = unit(data.target?.[i], suffix);
+    });
+  }
+
+  function motionCell(cell, value) {
+    cell.textContent = `${value > 0 ? "+" : ""}${number(value, 2)}`;
+    cell.toggleAttribute("data-motion", Number.isFinite(value));
+    if (!Number.isFinite(value)) return;
+    const edge = 50 + 50 * Math.max(-1, Math.min(1, value));
+    cell.style.setProperty("--from", `${Math.min(50, edge)}%`);
+    cell.style.setProperty("--to", `${Math.max(50, edge)}%`);
+  }
+
+  async function render(data) {
+    const selectedCamera = camera;
+    const image = data.image;
+    if (image?.jpeg) {
+      const next = new Image();
+      next.src = `data:image/jpeg;base64,${image.jpeg}`;
+      await next.decode();
+      if (selectedCamera !== camera) return;
+      picture = next;
+      frameId = image.id;
+    }
+    const running = data.status === "run";
+    const stale = running && data.age_s > (data.busy ? 15 : 2.5);
+    const stage = stages[data.stage] ?? [];
+    const [phase, stageName] = stage;
+    const idle = { waiting: "Warte auf den Roboter-Client", loading: "Modell lädt …", warmup: "Modell wird vorbereitet …",
+      error: "Serverfehler", unavailable: "Keine 3-Step-Policy geladen" };
+    const connection = data.preview ? data.preview_label ?? "Vorschau" : idle[data.status] ? (data.status === "waiting" ? "Bereit" : idle[data.status])
+      : data.stage === "done" ? "Horizont erreicht" : data.stage === "abort" || data.reason ? "Abbruch"
+      : stale ? "Keine neuen Daten" : "Live";
+    text("connection", connection);
+    $("connection").dataset.tone = connection === "Abbruch" || data.status === "error" ? "bad"
+      : stale ? "warn" : data.status === "run" ? "good" : "";
+    text("stage", stageName ?? idle[data.status] ?? "–");
+    const details = running ? [`Episode ${data.episode}`, `Schritt ${data.step} / ${phase === 1 ? data.split : data.horizon}`] : [];
+    if (data.track != null) details.push(`Referenz ${data.track}`);
+    if (data.preview_note) details.push(data.preview_note);
+    text("run", details.join(" · "));
+    text("problem", data.reason ?? "");
+    $("problem").hidden = !data.reason;
+    for (let i = 1; i <= 3; i++) {
+      const item = $(`phase-${i}`);
+      item.classList.toggle("active", phase === i);
+      if (phase === i) item.setAttribute("aria-current", "step");
+      else item.removeAttribute("aria-current");
+    }
+    vision(data);
+    telemetry(data);
+    const matchingPose = image && image.id === data.measurement?.id ? data.measurement : null;
+    $("overlay-control").hidden = !matchingPose?.uv.length;
+    $("legend").hidden = !matchingPose?.uv.length || !$("overlay").checked;
+    const source = !image ? "–" : image.source === "measurement"
+      ? (data.stage === "measure" && !stale ? "Analysierter Frame · Brettkamera" : "Letztes Messbild · Brettkamera")
+      : image.source === "wrist" ? "Handkamera" : "Brettkamera";
+    text("source", image && picture ? `${source} · ${picture.naturalWidth} × ${picture.naturalHeight}` : source);
+    if (!image) {
+      canvas.hidden = true;
+      $("detail").hidden = true;
+      $("image-placeholder").hidden = false;
+      text("image-placeholder", camera === "measurement" ? "Warte auf das erste Messbild" : "Warte auf ein Kamerabild");
+      frameId = "";
+      return;
+    }
+    if (image.jpeg) {
+      overlay = matchingPose;
+      draw();
+    }
+    canvas.hidden = false;
+    $("image-placeholder").hidden = true;
+  }
+
+  let activePoll;
+  let pollTimer;
+
+  function refresh() {
+    clearTimeout(pollTimer);
+    activePoll?.abort();
+    if (!document.hidden) poll();
+  }
+
+  async function poll(after = "") {
+    const request = new AbortController();
+    activePoll = request;
+    const timeout = setTimeout(() => request.abort(), 3000);
+    let next = "";
+    let delay = 500;
+    try {
+      const params = new URLSearchParams({camera, frame_id: frameId, after});
+      const response = await fetch(`live/state?${params}`, {cache: "no-store", signal: request.signal});
+      if (!response.ok) throw new Error(response.status);
+      const data = await response.json();
+      if (request.signal.aborted) return;
+      await render(data);
+      if (data.revision || data.status === "waiting") {
+        next = data.revision ?? "waiting";
+        delay = 0;
+      }
+    } catch {
+      if (request !== activePoll || document.hidden) return;
+      text("connection", "Verbindung getrennt");
+      $("connection").dataset.tone = "warn";
+    } finally {
+      clearTimeout(timeout);
+      if (request === activePoll && !document.hidden) pollTimer = setTimeout(poll, delay, next);
+    }
+  }
+
+  function startLive() {
+    document.addEventListener("visibilitychange", refresh);
+    for (const button of document.querySelectorAll("[data-camera]")) button.addEventListener("click", refresh);
+    refresh();
+  }
+  telemetry({});
+  startLive();
+</script>
+</body>
+</html>
