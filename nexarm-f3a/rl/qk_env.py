@@ -56,6 +56,9 @@ DEFAULT_QK_DR = {
     "joint_noise_deg": 0.3,
     "start_noise_deg": 1.5,
     "brightness_jitter": 0.06,
+    # Camera mounting error, +- per axis, both cameras independently (0 = the calibrated pose).
+    "camera_pos_m": 0.0,
+    "camera_rot_deg": 0.0,
     "king_roll_damping": (2.5e-6, 8.0e-6),   # log-uniform, see KING_ROLL_DAMPING
     # Conservative light board magnetism (N at foot contact; real board holds pieces at 90 deg).
     "magnet_force_n": (0.10, 0.30),
@@ -410,6 +413,7 @@ class QueensKissEnv:
         self._snapshot = (d.qpos.copy(), d.qvel.copy(), d.act.copy(), d.ctrl.copy())
         self._mount = m.body("nexarm_mount").id
         self._mount_pos = m.body_pos[self._mount].copy()
+        self._cam_pos0, self._cam_quat0 = m.cam_pos.copy(), m.cam_quat.copy()
         pieces = [i for i in range(m.nbody) if (m.body(i).name or "").startswith(("w_", "b_"))]
         self._pieces = np.array(pieces, dtype=np.int32)
         self._piece_geoms = np.flatnonzero(np.isin(m.geom_bodyid, pieces))
@@ -521,6 +525,7 @@ class QueensKissEnv:
     def reset(self, start_state=None, queen_offset=None, king_offset=None):
         m, d = self.robot.model, self.robot.data
         m.body_pos[self._mount] = self._mount_pos
+        m.cam_pos[:], m.cam_quat[:] = self._cam_pos0, self._cam_quat0
         m.geom_friction[:, 0] = self._friction0
         m.body_mass[:] = self._mass0
         m.body_inertia[:] = self._inertia0
@@ -585,6 +590,9 @@ class QueensKissEnv:
                 hinge_tent_deg = float(self.rng.uniform(lo_tent, hi_tent))
                 self.robot.magnet.hinge_tent_deg = hinge_tent_deg
 
+        if self.randomize:
+            self._jitter_cameras()
+
         if queen_offset is not None:
             q_off = np.asarray(queen_offset, dtype=float)
         if king_offset is not None:
@@ -618,6 +626,23 @@ class QueensKissEnv:
             "hinge_tent_deg": hinge_tent_deg,
         }
         return self._build_obs()
+
+    def _jitter_cameras(self) -> None:
+        """Random mounting error of the two cameras. Draws nothing while both ranges are 0."""
+        pos, rot = self.dr["camera_pos_m"], math.radians(self.dr["camera_rot_deg"])
+        if pos <= 0 and rot <= 0:
+            return
+        m = self.robot.model
+        for name in ("scene", "wrist"):
+            cid = m.camera(name).id
+            m.cam_pos[cid] = self._cam_pos0[cid] + self.rng.uniform(-pos, pos, 3)
+            turn = self.rng.uniform(-rot, rot, 3)
+            angle = float(np.linalg.norm(turn))
+            if angle > 0:
+                delta, quat = np.zeros(4), np.zeros(4)
+                mujoco.mju_axisAngle2Quat(delta, turn / angle, angle)
+                mujoco.mju_mulQuat(quat, self._cam_quat0[cid], delta)
+                m.cam_quat[cid] = quat
 
     def step(self, action):
         a = np.asarray(action, dtype=float)

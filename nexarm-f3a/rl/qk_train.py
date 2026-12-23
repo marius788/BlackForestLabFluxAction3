@@ -63,6 +63,18 @@ def set_seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
+def env_dr(args) -> dict | None:
+    """Domain randomisation overrides of the training and evaluation environments."""
+    dr = {}
+    if args.board_offset_mm is not None:
+        dr["board_offset_m"] = args.board_offset_mm / 1000
+    if args.camera_pos_mm is not None:
+        dr["camera_pos_m"] = args.camera_pos_mm / 1000
+    if args.camera_rot_deg is not None:
+        dr["camera_rot_deg"] = args.camera_rot_deg
+    return dr or None
+
+
 def bc_curve(hist: dict, path: Path) -> None:
     import matplotlib
 
@@ -94,7 +106,7 @@ def run_bc(args, device, ids, out: Path) -> None:
     save_policy(policy, out / "policy.pt", **meta)
     (out / "bc_hist.json").write_text(json.dumps(hist, indent=1), encoding="utf-8")
     bc_curve(hist, out / "bc_curve.png")
-    pool = EvalPool(False, args.workers, not args.no_dr, ids)
+    pool = EvalPool(False, args.workers, not args.no_dr, ids, dr=env_dr(args))
     try:
         summary, rows = pool.evaluate(policy.cpu(), args.eval_episodes, args.eval_seed)
     finally:
@@ -111,13 +123,13 @@ def run_sac(args, device, ids, out: Path) -> None:
     residual = args.mode == "residual"
     if residual:
         from qk_residual_env import ResidualQueensKissEnv
-        env = ResidualQueensKissEnv(randomize=not args.no_dr, seed=args.seed, track_ids=ids)
+        env = ResidualQueensKissEnv(randomize=not args.no_dr, seed=args.seed, track_ids=ids, dr=env_dr(args))
         actor = residual_policy(env.prop_dim, env.act_dim, sigma=args.sigma).to(device)
         demo_file = args.demos or DEMO_FILES["residual"]
         kind = "residual"
     else:
         from qk_env import QueensKissEnv
-        env = QueensKissEnv(randomize=not args.no_dr, seed=args.seed)
+        env = QueensKissEnv(randomize=not args.no_dr, seed=args.seed, dr=env_dr(args))
         bc_path = args.bc or RUN_DIRS["bc"] / f"seed{args.seed}" / "policy.pt"
         actor = load_policy(bc_path, device).train()
         demo_file = args.demos or DEMO_FILES["sac"]
@@ -150,7 +162,7 @@ def run_sac(args, device, ids, out: Path) -> None:
 
     meta = {"kind": kind, "seed": args.seed, "track_ids": ids, "task": "queens_kiss"}
     (out / "ckpt").mkdir(parents=True, exist_ok=True)
-    pool = EvalPool(residual, args.workers, not args.no_dr, ids)
+    pool = EvalPool(residual, args.workers, not args.no_dr, ids, dr=env_dr(args))
     hist: dict = {k: [] for k in ("steps", "succ", "ret", "phase1", "train_succ", "c_loss", "alpha", "q", "minutes",
                                   "bc_weight", "bc_loss")}
     hist["discarded"] = 0
@@ -249,6 +261,10 @@ def main():
     parser.add_argument("--bc-lr", type=float, default=1e-3)
     parser.add_argument("--demos", type=Path)
     parser.add_argument("--no-dr", action="store_true")
+    parser.add_argument("--board-offset-mm", type=float,
+                        help="random board offset relative to the arm, +- per axis (default: 2 mm)")
+    parser.add_argument("--camera-pos-mm", type=float, help="random camera position error, +- per axis (default: 0)")
+    parser.add_argument("--camera-rot-deg", type=float, help="random camera rotation error, +- per axis (default: 0)")
     parser.add_argument("--out-dir", type=Path)
     args = parser.parse_args()
     if min(args.steps, args.batch, args.utd, args.eval_every, args.eval_episodes, args.n_step) < 1:

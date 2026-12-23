@@ -31,19 +31,19 @@ _E: dict = {}
 
 
 # ------------------------------------------------------------------------------------------ eval pool
-def _make_env(residual: bool, randomize: bool, track_ids, render_images: bool = True, seed=None):
+def _make_env(residual: bool, randomize: bool, track_ids, render_images: bool = True, seed=None, dr=None):
     if residual:
         from qk_residual_env import ResidualQueensKissEnv
-        return ResidualQueensKissEnv(randomize=randomize, render_images=render_images, track_ids=track_ids, seed=seed)
+        return ResidualQueensKissEnv(randomize=randomize, render_images=render_images, track_ids=track_ids, seed=seed, dr=dr)
     from qk_env import QueensKissEnv
-    return QueensKissEnv(randomize=randomize, render_images=render_images, seed=seed)
+    return QueensKissEnv(randomize=randomize, render_images=render_images, seed=seed, dr=dr)
 
 
-def _init_eval(residual: bool, randomize: bool, track_ids) -> None:
+def _init_eval(residual: bool, randomize: bool, track_ids, dr=None) -> None:
     import torch
 
     torch.set_num_threads(1)
-    _E.update(env=_make_env(residual, randomize, track_ids), key=None, policy=None)
+    _E.update(env=_make_env(residual, randomize, track_ids, dr=dr), key=None, policy=None)
 
 
 def _policy_from_blob(blob: bytes):
@@ -102,9 +102,9 @@ def summarize(rows: list[dict]) -> dict:
 class EvalPool:
     """Worker processes with their own (EGL) environment; the policy travels as a state-dict blob."""
 
-    def __init__(self, residual: bool, workers: int = 16, randomize: bool = True, track_ids=None):
+    def __init__(self, residual: bool, workers: int = 16, randomize: bool = True, track_ids=None, dr=None):
         self.pool = mp.get_context("spawn").Pool(workers, initializer=_init_eval,
-                                                 initargs=(residual, randomize, track_ids))
+                                                 initargs=(residual, randomize, track_ids, dr))
 
     def evaluate(self, policy, episodes: int = 50, eval_seed: int = EVAL_SEED) -> tuple[dict, list[dict]]:
         blob = policy_blob(policy)
