@@ -50,6 +50,7 @@ PARK_SPEED_DEG_S = 100.0       # peak joint speed of the park moves
 PARK_TOL_DEG = 3.0             # max |measured - target| over the five arm joints to count as arrived
 PARK_SETTLE_STEPS = 5          # 10 Hz steps to hold the target before measuring / handing back
 PARK_TIMEOUT_STEPS = 40        # 10 Hz steps after the move without arriving -> abort
+WRIST_REACH_DEG = 91.5         # the real wrist_flex stops here (48 runs: never above 92.0, commanded up to 99.3)
 
 
 class QKPipelineRunner:
@@ -360,6 +361,7 @@ class QKPipelineRunner:
             self.measurement = info
             if self.park is not None:  # back to the lifted pose first; planned there (as in Phase2Env)
                 self.pending = (np.asarray(point, dtype=float), np.asarray(axis, dtype=float))
+                self.cmd[3] = min(self.cmd[3], WRIST_REACH_DEG)  # beyond it the arm never "arrives"
                 self._start_move(self.cmd, "park_back")
             else:
                 self._plan(point, axis)

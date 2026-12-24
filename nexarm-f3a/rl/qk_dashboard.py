@@ -274,6 +274,9 @@ def _collect_run_dir(family: str, seed_name: str, run_dir: Path, now: float, act
         active_job = True
 
     has_final_policy = (run_dir / "policy.pt").is_file()
+    # Job names need not match the run dir (qk_r_real): an unfinished run with a fresh history is running
+    if active_names and not has_final_policy and updated_age_s is not None and updated_age_s < 600:
+        active_job = True
     health = _compute_run_health(
         method=method,
         steps=steps,

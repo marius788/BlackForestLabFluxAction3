@@ -1212,15 +1212,17 @@
         ? `Verbunden mit ${data.host}:${data.remote_root}`
         : `Lokaler Ordner: ${data.out_dir}`;
 
-      // Auto-select best or first non-BC run if none selected
+      // Auto-select the newest run if none selected
       const runs = data.runs || [];
       if (!state.selectedRunId || !runs.some((r) => r.id === state.selectedRunId)) {
-        const sacOrRes = runs.filter((r) => r.method !== "bc");
-        const pick = sacOrRes.length
-          ? sacOrRes.reduce((a, b) => ((b.health.peak_succ ?? -1) > (a.health.peak_succ ?? -1) ? b : a), sacOrRes[0])
-          : runs[0];
+        const newest = (list) => list.reduce((a, b) => ((b.updated_ts ?? 0) > (a.updated_ts ?? 0) ? b : a), list[0]);
+        const pick = newest(runs);
         state.selectedRunId = pick ? pick.id : null;
         state.selectedCkpt = null;
+        // Start with the seeds of the newest run only; the legend shows the others again
+        if (pick) {
+          runs.filter((r) => r.family !== pick.family).forEach((r) => state.hiddenRuns.add(r.id));
+        }
       }
 
       renderAll();

@@ -17,14 +17,16 @@ MODE=${1:?bc, sac or residual}
 shift
 SEED=${SLURM_ARRAY_TASK_ID:-0}
 OUT=outputs/rl/${QK_RUN_NAME:-qk_${MODE}}/seed${SEED}
-$PY rl/qk_train.py --mode "$MODE" --seed "$SEED" --workers 8 --out-dir "$OUT" "$@"
+source rl/slurm/qk_guard.sh
+LOG=/data/keckmarius/queens_kiss/logs/${SLURM_JOB_NAME}_${SLURM_ARRAY_JOB_ID:-$SLURM_JOB_ID}_${SLURM_ARRAY_TASK_ID:-4294967294}.log
+run_guarded "$LOG" $PY rl/qk_train.py --mode "$MODE" --seed "$SEED" --workers 8 --out-dir "$OUT" "$@"
 
 # Re-evaluate the final and the best checkpoint on fresh scenarios (eval seed 9000 is never used for
 # checkpoint selection; training evals use 7000). Writes <policy>_eval200.json next to the policy.
 # Must not fail the job: the SAC array waits for the BC array with afterok.
 N_RE=${QK_REEVAL_EPISODES:-200}
 if [ "$N_RE" -gt 0 ] && [ -f "$OUT/policy.pt" ]; then
-    REEVAL="$PY rl/qk_evaluate.py eval --episodes $N_RE --eval-seed 9000 --workers 8"
+    REEVAL="timeout 1200 $PY rl/qk_evaluate.py eval --episodes $N_RE --eval-seed 9000 --workers 8"
     $REEVAL --policy "$OUT/policy.pt" || echo "re-eval of $OUT/policy.pt failed"
     if [ -d "$OUT/ckpt" ]; then
         BEST=$($PY -c "import json,sys; h=json.load(open(sys.argv[1])); s=h['succ']; print(h['steps'][s.index(max(s))])" \

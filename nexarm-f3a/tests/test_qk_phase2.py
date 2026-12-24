@@ -155,6 +155,32 @@ def test_capture_overlaps_inference_and_discards_frames_after_a_gap(measurement_
     assert not runner._prefetched
 
 
+def test_return_move_arrives_when_the_real_wrist_stops_early(measurement_runner):
+    """qk3_rlpush_01 (2026-12-24): target 97.6 deg, the wrist stopped at 91.5 and the run was aborted."""
+    from qk_pipeline import WRIST_REACH_DEG
+
+    runner = measurement_runner
+    runner.low, runner.high = np.full(6, -110.), np.full(6, 110.)
+    runner.frames, runner.events, runner._worker = [], [], None
+    runner.stage, runner.park = "measure", np.array([.53, 37.01, -86.15, -14.15, 4.04])
+    runner.cmd = np.array([2.25, -35.49, 44.92, 97.58, -12.77, 4.78])
+    runner.sent = np.r_[runner.park, 4.78]
+    runner.cam, runner.calibration_accepted, runner.grid_max_px = runner.provider.cam, True, 3.
+    runner._grid_residual = lambda frame, cam: 1.
+    planned = []
+    runner._sync = lambda measured: None
+    runner._plan = lambda point, axis: planned.append(point)
+    for t, marker in [(.3, 1), (.41, 2), (.52, 3), (.63, 4)]:
+        runner._measure(np.full((480, 640, 3), marker, np.uint8), t)
+    assert runner.stage == "park_back" and runner.cmd[3] == runner.move["target"][3] == WRIST_REACH_DEG
+    stuck = [2.11, -36.40, 42.73, 91.48, -12.84, 4.76]
+    for _ in range(100):
+        if runner.move is None or runner.stage == "abort":
+            break
+        runner._move_step(stuck)
+    assert runner.stage != "abort" and len(planned) == 1
+
+
 # ------------------------------------------------------------------------------------------ simulator
 @pytest.fixture(scope="module")
 def p2env():

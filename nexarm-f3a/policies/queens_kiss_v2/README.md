@@ -35,6 +35,11 @@ Robot test = slot in `simulation_data/Queens_Kiss_Robot_Test_Protocol.md`.
 
 The `step_300000.pt` files of the 600k residual seeds are their 300k checkpoints; they count in the 300k main comparison.
 
+## Model 1 for the real arm (2026-12-24)
+
+`qk_real_sharp/seed2/policy.pt`: Vision-Residual-SAC for phase 1 only, trained in the `real_sharp` scene (job 804, step 70000 of 100000, code 021f54f plus
+local changes). Simulation: 45 of 50 on the selection scenarios, not evaluated on fresh ones. Real arm: 4 of 7 runs fully successful, see `docs/qk_sim2real.md`.
+
 ## Use
 
 Run these commands from `nexarm-f3a/`.

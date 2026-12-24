@@ -148,7 +148,7 @@ def run_sac(args, device, ids, out: Path) -> None:
             parts.append(online.sample(batch - n_d, n_step, gamma))
         img, prop, a, R, img2, prop2, disc = (torch.cat(x, 0) for x in zip(*parts))
         bc = (n_d, demos.clean[idx], demos.succ_mask[idx]) if agent.bc_weight > 0 else None
-        return (random_shift(img), prop, a, R, random_shift(img2), prop2, disc), bc
+        return (random_shift(img, args.shift_pad), prop, a, R, random_shift(img2, args.shift_pad), prop2, disc), bc
 
     actor_release = args.actor_delay // args.utd     # environment step at which the actor starts to move
     if args.bc_reg > 0:
@@ -245,6 +245,8 @@ def main():
     parser.add_argument("--critic-lr", type=float, default=3e-4)
     parser.add_argument("--actor-lr", type=float, default=1e-4)
     parser.add_argument("--init-alpha", type=float, default=0.1)
+    parser.add_argument("--shift-pad", type=int, default=4,
+                        help="random image shift in the SAC updates, +- pixels (8 mm of board offset are only 1-3 px)")
     parser.add_argument("--sigma", type=float, default=0.2, help="initial residual exploration std")
     parser.add_argument("--bc-reg", type=float, default=0.0,
                         help="collapse protection: initial weight of the Q-normalised BC term (0 = off)")

@@ -71,6 +71,18 @@ Der erste Befehl ist ein Trockenlauf ohne Bewegung. Beide starten bei Bedarf den
 plugin\.venv\Scripts\python.exe tools\qk_calibrate_board_camera.py --wait 600
 ```
 
+### Bester Stand vom 24.12.2026
+
+Neues Modell 1, ohne versetztes Abstellen der Dame. Nur der Stoß folgt noch der Demo-Bahn. Am Arm 2 von 2 Läufen komplett erfolgreich, mit reinem RL (`-QkPushSteps "off"`) 2 von 4. Einzelheiten in [docs/qk_sim2real.md](docs/qk_sim2real.md#test-am-arm-24122026).
+
+```powershell
+$env:F3A_FOLLOWER_PORT = "COM30"   # Port im Geräte-Manager prüfen
+.\tools\run_queens_kiss.ps1 -QkPolicy "policies/queens_kiss_v2/qk_real_sharp/seed2/policy.pt" -QkCalibration "vision/configs/scene_20261224_live2.json" -QkPushSteps "62,70" -QkPlaceShift "off" -Duration 65 -Live
+```
+
+- Vorher alle alten Serverfenster schließen. Läuft auf Port 8000 noch ein Server, benutzt das Skript ihn mit dessen altem Modell.
+- Die Kalibrierung gilt für die Kameralage vom 24.12.2026, 17:20 Uhr. Wurde die Kamera bewegt, neu kalibrieren.
+
 ### Funktionierender Stand vom 23.12.2026
 
 Der Stand, der am Arm gut lief (mit tieferem Stoß und versetztem Abstellen der Dame), ist als Git-Tag gesichert. So kommt man dorthin zurück:

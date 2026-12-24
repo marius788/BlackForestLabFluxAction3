@@ -1,13 +1,14 @@
 # Queens Kiss: Warum Modell 1 am echten Arm Handkorrekturen brauchte
 
-Stand: 23.12.2026, abends. Das Training läuft noch, am Arm ist das neue Modell noch nicht getestet.
+Stand: 24.12.2026. Das neue Modell 1 (`real_sharp`, Seed 2, Schritt 70 000) läuft am Arm ohne versetztes Abstellen der Dame: 4 von 7 Läufen komplett erfolgreich, darunter die letzten 3 in Folge. Details unter [Test am Arm](#test-am-arm-24122026).
 
 ## Kurzfassung
 
 - Modell 1 (Residual-SAC, `qk_residual/seed4`) lief am Arm nur mit zwei Handkorrekturen gut: tieferer Stoß (`--qk-push-steps 62,70`) und versetztes Abstellen der Dame (`--qk-place-shift 17,22`).
 - Hauptursache ist das Bild der Greiferkamera: In der Simulation waren dunkle Flächen grau, in echt sind sie schwarz. Auf echte Bilder antwortete das Modell mit einer fast konstanten falschen Korrektur.
 - Dazu steht das echte Brett etwa 8 mm weiter in +y als in der Simulation.
-- Mit angepassten Farben, Kameras und Brettlage wird Modell 1 neu trainiert, ohne Handkorrekturen.
+- Mit angepassten Farben, Kameras und Brettlage wurde Modell 1 neu trainiert. Am Arm stellt es die Dame ohne `--qk-place-shift` richtig ab (7 von 7 Läufen, nach Augenmaß).
+- Der Stoß ist noch die Schwachstelle. Mit reinem RL fiel der König in 2 von 4 Läufen, mit dem Stoß auf der Demo-Bahn (`--qk-push-steps 62,70`) in 3 von 3.
 
 ## Belege für die Ursache
 
@@ -59,16 +60,17 @@ Die 4 Läufe wurden für die Lage der Greiferkamera mitbenutzt, für diesen Teil
 
 ## Training
 
-Residual-SAC mit BC-Anker, 600 000 Schritte. Start auf dem Login-Knoten: `rl/slurm/qk_real_scene_submit.sh`.
+Residual-SAC mit BC-Anker. Start auf dem Login-Knoten: `rl/slurm/qk_real_scene_submit.sh`.
 
 | Lauf | Job | Stand |
 |---|---|---|
-| `qk_residual_real/seed0` | 785 | läuft |
-| `qk_residual_real_sharp/seed0` | 790 | startet nach 785 |
+| `qk_residual_real/seed0` | 785 | bei rund 465 000 von 600 000 Schritten abgebrochen |
+| `qk_residual_real_sharp/seed0` bis `seed2` | 795, 804 | je 100 000 Schritte, fertig am 24.12. |
+| `qk_residual_real_sharp_shift1/seed0` bis `seed2` | 824 | je 60 000 Schritte mit kleinerem Bildversatz, fertig am 24.12., nicht klar besser |
 
-Die Seeds 1 und 2 von `real` wurden zugunsten von `real_sharp` zurückgestellt. Für den Bericht fehlen sie noch.
+Von `real` gibt es nur einen Seed.
 
-**Zwischenstand `real`, Seed 0** (je 50 feste Episoden mit Zufallsversatz):
+**Anfang von `real`, Seed 0** (je 50 feste Episoden mit Zufallsversatz):
 
 | Schritt | Phase 1 | Fehler der Dame, Median / 90 % | Dame steht |
 |---|---|---|---|
@@ -77,6 +79,17 @@ Die Seeds 1 und 2 von `real` wurden zugunsten von `real_sharp` zurückgestellt. 
 | 30 000 | 88 % | 7,4 / 15,1 mm | 96 % |
 | 35 000 | 96 % | 7,3 / 13,6 mm | 100 % |
 | 40 000 | 96 % | 6,3 / 12,2 mm | 98 % |
+
+**Danach stürzte der Lauf ab** (Mittel der Auswertungen im Abschnitt):
+
+| Schritte | Phase 1 |
+|---|---|
+| 50 000 bis 100 000 | 85 % |
+| 100 000 bis 150 000 | 68 % |
+| 200 000 bis 250 000 | 38 % |
+| 350 000 bis 400 000 | 15 % |
+
+Der BC-Fehler auf den Demos sank dabei von 0,012 auf unter 0,001, und die geschätzten Q-Werte lagen über den erreichten Returns. Das passt zu auswendig gelernten Demos und einem zu optimistischen Critic, ist aber nicht bewiesen. Die schärfere Variante endet deshalb bei 100 000 Schritten. Das vermeidet den Absturz, behebt aber die Ursache nicht.
 
 Der frühe Anstieg geht auch auf den BC-Anker zurück, der das Netz zum Experten zieht. Wie viel das RL selbst beiträgt, zeigt erst ein Vergleich mit reinem BC auf denselben Demos.
 
@@ -90,16 +103,75 @@ Der frühe Anstieg geht auch auf den BC-Anker zurück, der das Netz zum Experten
 | `real`, Schritt 30 000 | -4,8 / +11,9 / +1,2 | -11,5 / +12,6 / +10,3 |
 | Ziel | z von -4 bis +3 | x bis ±8, y von 0 bis +16, z bis ±4 |
 
-Schritt 30 000 besteht beim Stoß, beim Abstellen noch nicht (x und z). Die Zielwerte sind selbst gesetzt.
+So viele der 12 Läufe treffen die Zielwerte, gezählt pro Lauf:
+
+| Schritt | Simulation | Stoß | Abstellen |
+|---|---|---|---|
+| 40 000 | 96 % | 3 | 0 |
+| 50 000 | 88 % | 12 | 5 |
+| 55 000 | 94 % | 12 | 5 |
+| 80 000 | 90 % | 3 | 1 |
+| 90 000 | 92 % | 6 | 1 |
+
+Bester Kandidat ist Schritt 55 000. Das Abstellen ist noch zu ungenau für den Arm. Die Zielwerte sind selbst gesetzt, und die Simulationswerte stammen aus nur 50 Episoden, die auch zur Auswahl dienten.
+
+## Neue Prüfung: Wo würde die Dame landen?
+
+Die Prüfung oben misst nur den Abstand zur Demo-Bahn. `gate2.py` (24.12.) misst gegen ein echtes Ziel:
+
+1. In 13 Läufen steht die Dame nach dem Abstellen gut sichtbar. Ihre Lage wird im Bild der Brettkamera gemessen.
+2. Daraus und aus dem gefahrenen Weg folgt, wie weit der Arm von der Demo-Bahn hätte abweichen müssen: im Mittel 6,5 mm in x und 9,1 mm in y.
+3. Jedes Modell bekommt die Bilder dieser Läufe. Seine Korrekturen laufen durch die Armsteuerung, und der Abstand zum Ziel ist der vorhergesagte Landefehler.
+
+Läufe mit und ohne `--qk-place-shift` ergeben im Mittel auf etwa 4 mm dasselbe Ziel, obwohl der Arm rund 28 mm woanders abstellte. Unterschiede von wenigen Millimetern zwischen Modellen sind deshalb nicht aussagekräftig.
+
+| Modell | Landefehler (Median) | höchstens 10 mm | Stoß | Simulation |
+|---|---|---|---|---|
+| `seed4` (alt, ohne Handkorrekturen) | 28,3 mm | 0/13 | 0/13 | |
+| reine Demo-Bahn | 11,3 mm | 3/13 | 13/13 | 52 bis 58 % |
+| `real` seed0, 55 000 | 9,8 mm | 7/13 | 12/13 | 94 % |
+| `real_sharp` seed2, 70 000 | 6,8 mm | 9/13 | 11/13 | 90 % |
+| `real_sharp` seed1, 50 000 | 6,5 mm | 12/13 | 1/13 | 94 % |
+
+Nur 27 von 65 Ständen landen genauer als die reine Demo-Bahn. Es wurden viele Stände an denselben 13 Läufen verglichen, der Sieger braucht deshalb frische Aufnahmen. Die Vorhersage ersetzt den Test am Arm nicht: Umfallen der Dame und Folgen der eigenen Korrekturen sind nicht enthalten.
+
+## Test am Arm (24.12.2026)
+
+Modell 1: `policies/queens_kiss_v2/qk_real_sharp/seed2/policy.pt` (Schritt 70 000, 45 von 50 Episoden in der Simulation). Königserkennung und Modell 2 sind unverändert. `--qk-place-shift` war in allen Läufen aus. Bewertet wurde anhand der Kamerabilder, der Landefehler der Dame ist nicht gemessen.
+
+| Lauf | Stoß | Dame steht | König umgestoßen | König in der Kiste | Bemerkung |
+|---|---|---|---|---|---|
+| `qk3_rl_01` | reines RL | ja | ja | **ja** | |
+| `qk3_rl_02` | reines RL | ja | nein | nein | König nur zur Seite geschoben |
+| `qk3_rl_03` | reines RL | ja | nein | nein | König blieb außen am Greifer hängen |
+| `qk3_rlpush_01` | Demo-Bahn | ja | ja | nein | Abbruch bei der Rückfahrt, Handgelenk am Anschlag |
+| `qk3_rlfix_01` | Demo-Bahn | ja | ja | **ja** | erster Lauf mit begrenztem Handgelenk |
+| `qk3_rlpush_02` | Demo-Bahn | ja | ja | **ja** | mit begrenztem Handgelenk |
+| `qk3_rl_04` | reines RL | ja | ja | **ja** | |
+
+| Stoß | König umgestoßen | komplett erfolgreich |
+|---|---|---|
+| reines RL | 2 von 4 | 2 von 4 |
+| Demo-Bahn in den Schritten 62 bis 69 | 3 von 3 | 2 von 3, nach der Korrektur am Handgelenk 2 von 2 |
+
+![Lauf qk3_rlpush_02 von Anfang bis Ende](qk_sim2real/arm_qk3_rlpush_02.jpg)
+
+**Stoß:** Reines RL fährt in den Schritten 62 bis 69 rund 10 mm in y neben der Demo-Bahn. `gate2.py` hat beim Stoß nur die Höhe geprüft und das deshalb nicht gezeigt. Ob der Versatz die Ursache ist, ist nicht bewiesen.
+
+**Handgelenk:** Das echte Handgelenk kam in 48 Läufen nie über 92,0°, auch wenn bis zu 99,3° verlangt wurden. Das neue Modell lässt die Dame steiler los, dadurch lag das Ziel der Rückfahrt nach der Königsmessung bei 97,6° und der Lauf brach ab. `rl/qk_pipeline.py` begrenzt dieses Ziel jetzt auf 91,5° (`WRIST_REACH_DEG`), ein Test stellt den Abbruch nach. `qk3_rl_04` lief noch ohne diese Änderung.
+
+**Aussagekraft:** 7 Läufe an einem Abend mit festem Aufbau sind zu wenig für eine Erfolgsquote. Ein direkter Vergleich mit dem alten Modell unter gleichen Bedingungen fehlt.
+
+Startbefehl: siehe [README](../README.md#bester-stand-vom-24122026). Bildstreifen aller Läufe liegen lokal in `outputs/experiments/2026-12-24_qk_real_sharp_arm/`.
 
 ## Nächste Schritte
 
-1. Fertige Modelle an den echten Bildern prüfen und das beste auswählen.
-2. Trockenlauf mit Live-Bildern, danach Phase 1 ohne König, dann mit König.
-3. 10 Läufe ohne Handkorrekturen. Ziel: König fällt und Dame steht in je 9 von 10, Fehler höchstens 15 mm.
+1. Erledigt: Modelle an echten Bildern geprüft, bestes Modell am Arm getestet.
+2. 10 Läufe in Folge mit dem Stoß auf der Demo-Bahn, danach 10 mit reinem RL, Brett und Kamera unverändert.
+3. Ziel: König fällt und Dame steht in je 9 von 10, Fehler höchstens 15 mm.
 4. Reines BC auf denselben Demos und weitere Seeds für den Bericht.
 
-Bis dahin bleibt der Stand mit Handkorrekturen die Voreinstellung des Startskripts. Er ist zusätzlich als Git-Tag `qk-real-working-2026-12-23` gesichert, siehe [README](../README.md#funktionierender-stand-vom-23122026).
+Bis dahin bleibt der alte Stand mit beiden Handkorrekturen die Voreinstellung des Startskripts. Er ist zusätzlich als Git-Tag `qk-real-working-2026-12-23` gesichert, siehe [README](../README.md#funktionierender-stand-vom-23122026).
 
 ## Grenzen
 
