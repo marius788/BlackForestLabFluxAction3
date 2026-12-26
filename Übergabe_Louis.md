@@ -8,26 +8,40 @@ Stand: 26.12.2026
 
 ## 1. Kontrolllauf starten
 
-Du brauchst Zugang zu `sztu-gpu` und Schreibrechte in `/data/keckmarius/queens_kiss`. Code, Demos und Startnetz liegen dort schon bereit.
+Du brauchst nur einen eigenen Account auf `sztu-gpu`, der GPU-Jobs starten darf. **Schreibrechte in unserem Projektordner sind nicht nötig:** Du liest dort nur und arbeitest in einer eigenen Kopie.
 
-Auf dem Server ausführen:
+**Schritt 1: Kopie anlegen** (auf dem Server, einmalig)
+
+```bash
+SRC=/data/keckmarius/queens_kiss
+export QK_ROOT=$HOME/queens_kiss
+mkdir -p $QK_ROOT/logs
+tar -C $SRC --exclude=nexarm-f3a/outputs -cf - Schach lab12 nexarm-f3a | tar -C $QK_ROOT -xf -
+sed -i "s#/data/keckmarius/queens_kiss/logs#$QK_ROOT/logs#" $QK_ROOT/nexarm-f3a/rl/slurm/*.sbatch
+mkdir -p $QK_ROOT/nexarm-f3a/outputs/rl
+ln -s $SRC/nexarm-f3a/outputs/rl/qk_goal_no_track_bc $SRC/nexarm-f3a/outputs/rl/qk_goal_no_track_demos.npz $QK_ROOT/nexarm-f3a/outputs/rl/
+```
+
+`sed` leitet die Protokolle in deinen Ordner um. Die letzte Zeile verlinkt Startnetz und Demos (1,7 GB), statt sie zu kopieren.
+
+**Schritt 2: Lauf starten**
 
 ```bash
 tmux new-session -d -s qk_keepalive "sleep 2h"    # hält deine Anmeldung offen, sonst können Prozesse des Laufs abbrechen
-cd /data/keckmarius/queens_kiss/nexarm-f3a/rl/slurm
-export QK_INIT=qk_goal_no_track_bc QK_TEST_PAIRS="test new"
-sbatch -p gpu0 --array=0 --cpus-per-task=24 --mem=64G --time=00:50:00 -J qk_g_control \
-    --export=ALL,QK_RUN_NAME=qk_goal_no_track_demos_only qk_goal.sbatch practice \
+export QK_ROOT=$HOME/queens_kiss QK_INIT=qk_goal_no_track_bc QK_TEST_PAIRS="test new"
+cd $QK_ROOT/nexarm-f3a/rl/slurm
+sbatch -p gpu0 --array=0 --cpus-per-task=24 --mem=64G --time=00:50:00 \
+    -J qk_g_control --export=ALL,QK_RUN_NAME=qk_goal_no_track_demos_only qk_goal.sbatch practice \
     --share 0 --rounds 20 --episodes 24 --demos outputs/rl/qk_goal_no_track_demos.npz
 squeue --me
 ```
 
-`--share 0` ist der einzige inhaltliche Unterschied zum großen Lauf: Das Netz lernt nur aus Demos, nicht aus eigenen Versuchen. Die Option ist am Laptop getestet, der ganze Befehl lief auf dem Server noch nicht.
+`--share 0` ist der einzige inhaltliche Unterschied zum großen Lauf: Das Netz lernt nur aus Demos, nicht aus eigenen Versuchen. Die Option ist am Laptop getestet, der ganze Ablauf mit eigener Kopie auf dem Server noch nicht. Kommt irgendwo `Permission denied`, melde dich, dann müssen wir die Rechte anpassen.
 
-**Ergebnis ablesen**, wenn der Job fertig ist:
+**Schritt 3: Ergebnis ablesen**, wenn der Job fertig ist
 
 ```bash
-grep "^policy (" /data/keckmarius/queens_kiss/logs/qk_g_control_*_0.log
+grep "^policy (" $HOME/queens_kiss/logs/qk_g_control_*_0.log
 ```
 
 Die erste Zeile gilt für fünf Testpaare, die zweite für 200 Feldpaare, die das Netz nie gesehen hat. Entscheidend ist die zweite. Als Faustregel:
@@ -38,9 +52,7 @@ Die erste Zeile gilt für fünf Testpaare, die zweite für 200 Feldpaare, die da
 | unter etwa 62 % | Die eigenen Versuche helfen. |
 | dazwischen | Unklar, dann braucht es einen zweiten Seed. |
 
-**Danach bitte zurückschicken** (zusammen gut 1 MB): `final_test.json`, `final_new.json`, `hist.json` und `best.pt` aus `/data/keckmarius/queens_kiss/nexarm-f3a/outputs/rl/qk_goal_no_track_demos_only/seed0/`.
-
-**Keine Schreibrechte in dem Ordner?** Dann `/data/keckmarius/queens_kiss` ohne `outputs` in einen eigenen Ordner kopieren, dazu aus `outputs/rl` die Demos (`qk_goal_no_track_demos.npz`) und das Startnetz (`qk_goal_no_track_bc/`). `QK_ROOT` auf den neuen Ordner setzen (siehe `rl/slurm/qk_common.sh`) und bei `sbatch` mit `-o` einen eigenen Pfad für das Protokoll angeben. Dieser Weg ist nicht getestet.
+**Danach bitte zurückschicken** (zusammen gut 1 MB): `final_test.json`, `final_new.json`, `hist.json` und `best.pt` aus `$HOME/queens_kiss/nexarm-f3a/outputs/rl/qk_goal_no_track_demos_only/seed0/`.
 
 ## 2. Was wir schon haben
 
@@ -53,7 +65,7 @@ Die Aufgabe am Arm läuft in drei Stufen: Modell 1 greift die Dame, stößt den 
 
 ### Trainierte Modelle
 
-Auf GitHub, Ordner `nexarm-f3a/policies/queens_kiss_v2/`:
+Alle liegen auf GitHub im Ordner `nexarm-f3a/policies/queens_kiss_v2/`. Für die Aufgabe am Arm (Branch `main`):
 
 | Modell | Was es macht | Ergebnis | Datei |
 |---|---|---|---|
@@ -64,12 +76,12 @@ Auf GitHub, Ordner `nexarm-f3a/policies/queens_kiss_v2/`:
 
 Weitere Vergleichsmodelle mit Ergebnissen: [Modellübersicht](nexarm-f3a/policies/queens_kiss_v2/README.md).
 
-Die Netze für freie Felder liegen noch nicht auf GitHub, sondern auf dem Server unter `/data/keckmarius/queens_kiss/nexarm-f3a/outputs/rl/`. Beide sind bisher nur in der Simulation gefahren:
+Für freie Felder (nur im Branch `feature/qk-goal`, bisher nur in der Simulation gefahren):
 
 | Modell | Ergebnis | Datei |
 |---|---|---|
-| Netz auf der berechneten Bahn | 92 % auf fünf Testpaaren. Die Bahn allein schafft 98 %, das RL bringt hier also keinen Gewinn | `qk_goal/seed0/best.pt` |
-| **Netz ohne Bahn** | 88 % auf den Testpaaren, 74 % auf Feldern, die es nie gesehen hat. Darum geht es im Kontrolllauf | `qk_goal_no_track/seed0/best.pt` |
+| Netz auf der berechneten Bahn | 92 % auf fünf Testpaaren. Die Bahn allein schafft 98 %, das RL bringt hier also keinen Gewinn | `qk_goal/seed0/policy.pt` |
+| **Netz ohne Bahn** | 88 % auf den Testpaaren, 74 % auf Feldern, die es nie gesehen hat. Darum geht es im Kontrolllauf | `qk_goal_no_track/seed0/policy.pt` |
 
 ## 3. Woran wir gerade arbeiten
 
@@ -85,6 +97,8 @@ Ergebnis des großen Laufs vom 26.12. (ein Seed, 200 Episoden je Wert). Erfolg h
 | nur Demos | 53 % | 23 % |
 | nach dem Üben | 88 % | 74 % |
 | berechnete Bahn | 98 % | 93 % |
+
+Von den 53 Fehlversuchen auf den neuen Paaren scheitern 31 erst am genauen Abstellen der Dame, 20 schon am Greifen.
 
 **Warum das noch kein Beleg für das RL ist:**
 
@@ -112,7 +126,7 @@ Ergebnis des großen Laufs vom 26.12. (ein Seed, 200 Episoden je Wert). Erfolg h
 
 ## 6. Bitte beachten
 
-- **`sync_to_sztu.sh` nicht von `main` aus starten.** Das Skript überschreibt die Projektdateien auf dem Server. Der Code für freie Felder liegt nur in `feature/qk-goal` und würde dort danach nicht mehr laufen.
+- **`sync_to_sztu.sh` zielt ohne Angabe auf unseren Projektordner.** Für eigene Änderungen vorher `REMOTE` auf deinen Ordner setzen und den Branch `feature/qk-goal` benutzen. Auf `main` fehlt der Code für freie Felder.
 - Von unseren Läufen belegt immer nur einer eine GPU.
 - Am Arm immer zuerst mit `-DryRun` starten und nie unbeaufsichtigt fahren lassen.
 - Bestehende Modelle, Git-Tags und Startbefehle nicht verändern. Neue Logik kommt möglichst in neue Dateien.
