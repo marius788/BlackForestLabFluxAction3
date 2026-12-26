@@ -43,15 +43,7 @@ class QKVisionPolicyRunner:
         self.policy = load_policy(Path(policy_path), device)
         self.device = device
         self.kind = self.policy.meta.get("kind", "bc")
-        task = json.loads(Path(task_file).read_text(encoding="utf-8"))
-        if task.get("task_name") != "queens_kiss":
-            raise ValueError(f"{task_file} is not the Queens Kiss task")
-        self.horizon = int(task["horizon"])
-        self.max_delta = np.asarray(task["max_delta"], dtype=float)
-        self.low = np.asarray(task["cmd_low"], dtype=float)
-        self.high = np.asarray(task["cmd_high"], dtype=float)
-        self.center = (self.low + self.high) / 2.0
-        self.scale = np.maximum((self.high - self.low) / 2.0, 1e-3)
+        self.read_task(task_file)
         self.residual = self.kind == "residual"
         self.ctrl = None
         if self.residual:
@@ -66,6 +58,18 @@ class QKVisionPolicyRunner:
         if self.policy.prop_dim != expected or tuple(self.policy.img_shape) != (6, 84, 84):
             raise ValueError(f"{policy_path}: a {self.kind} policy should read (6, 84, 84) + {expected} values, "
                              f"not {self.policy.img_shape} + {self.policy.prop_dim}")
+
+    def read_task(self, task_file: Path) -> None:
+        """Command range, step size and horizon of the task; no episode is running yet."""
+        task = json.loads(Path(task_file).read_text(encoding="utf-8"))
+        if task.get("task_name") != "queens_kiss":
+            raise ValueError(f"{task_file} is not the Queens Kiss task")
+        self.horizon = int(task["horizon"])
+        self.max_delta = np.asarray(task["max_delta"], dtype=float)
+        self.low = np.asarray(task["cmd_low"], dtype=float)
+        self.high = np.asarray(task["cmd_high"], dtype=float)
+        self.center = (self.low + self.high) / 2.0
+        self.scale = np.maximum((self.high - self.low) / 2.0, 1e-3)
         self.t = 0
         self.cmd = np.zeros(6)
         self.started = False
@@ -107,6 +111,10 @@ class QKVisionPolicyRunner:
         if self.ctrl is not None:
             self.last_base_step = obs["prop"][-6:]
             action = self.ctrl.step(self.t, self.cmd, action)
+        return self.advance(action)
+
+    def advance(self, action) -> list[list[float]]:
+        """Execute one normalised command step."""
         new = np.clip(self.cmd + action * self.max_delta, self.low, self.high)
         commands = [(self.cmd + (new - self.cmd) * k / FRAME_STRIDE).tolist() for k in range(1, FRAME_STRIDE + 1)]
         self.cmd = new

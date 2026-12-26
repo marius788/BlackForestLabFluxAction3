@@ -1,0 +1,39 @@
+{
+  "frame": "robot",
+  "source": "rl/qk_goal_task.json",
+  "joints": {
+    "shoulder_pan": [
+      -50.0,
+      36.571
+    ],
+    "shoulder_lift": [
+      -57.319,
+      66.462
+    ],
+    "elbow_flex": [
+      -86.154,
+      70.857
+    ],
+    "wrist_flex": [
+      -35.253,
+      86.5
+    ],
+    "wrist_roll": [
+      -73.536,
+      86.945
+    ],
+    "gripper": [
+      0.0,
+      100.0
+    ]
+  },
+  "start_pose": {
+    "shoulder_pan": 0.527,
+    "shoulder_lift": 37.011,
+    "elbow_flex": -86.154,
+    "wrist_flex": -14.154,
+    "wrist_roll": 4.044,
+    "gripper": 11.416
+  },
+  "note": "Queens Kiss on free squares: joint_limits_qk.json with shoulder_pan down to -50 deg and wrist_flex up to 86.5 deg. The client adds --range-margin 5.05 on both sides."
+}

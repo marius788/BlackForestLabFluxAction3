@@ -107,7 +107,7 @@ def run_episode(ep: int) -> dict:
     """One expert episode with the per-episode RNG [base_seed, ep] (reproducible)."""
     env, inner, ex, noise = _W["env"], _W["inner"], _W["expert"], _W["noise"]
     inner.rng = np.random.default_rng([_W["base_seed"], ep])
-    o = env.reset()
+    o = env.reset(**_W["reset"](ep)) if _W.get("reset") else env.reset()
     ex.reset()
     imgs, props, acts, cleans, rews = [o["img"]], [o["prop"]], [], [], []
     done, info = False, {}
@@ -136,11 +136,14 @@ def run_episode(ep: int) -> dict:
 
 # ------------------------------------------------------------------------------------------ main
 def collect(kind: str, n_success: int, max_episodes: int, workers: int, noise: float, seed: int,
-            randomize: bool, out: Path, ids: list[int], scene: str = "default") -> dict:
+            randomize: bool, out: Path, ids: list[int], scene: str = "default", init=None, initargs=()) -> dict:
+    """init(*initargs) sets up a worker with another environment and expert (rl/qk_goal_train.py)."""
     t0 = time.time()
     episodes, n_ok, unstable = [], 0, 0
     ctx = mp.get_context("spawn")
-    with ctx.Pool(workers, initializer=_init_worker, initargs=(kind, ids, noise, seed, randomize, scene)) as pool:
+    if init is None:
+        init, initargs = _init_worker, (kind, ids, noise, seed, randomize, scene)
+    with ctx.Pool(workers, initializer=init, initargs=initargs) as pool:
         for res in pool.imap_unordered(run_episode, range(max_episodes)):
             if not res["stable"]:
                 unstable += 1

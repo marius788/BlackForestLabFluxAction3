@@ -83,6 +83,16 @@ $env:F3A_FOLLOWER_PORT = "COM30"   # Port im Geräte-Manager prüfen
 - Vorher alle alten Serverfenster schließen. Läuft auf Port 8000 noch ein Server, benutzt das Skript ihn mit dessen altem Modell.
 - Die Kalibrierung gilt für die Kameralage vom 24.12.2026, 17:20 Uhr. Wurde die Kamera bewegt, neu kalibrieren.
 
+### Andere Felder für Dame und König
+
+Start- und Zielfeld sind frei wählbar, auch ohne eigene Demo. Das gilt für Phase 1 (König fällt, Dame steht auf seinem Feld) und ist bisher nur in der Simulation geprüft.
+
+```powershell
+.\tools\run_qk_goal.ps1 -Pair d4c5 -DryRun   # keine Bewegung
+```
+
+`-Pair` nennt erst das Feld der Dame, dann das Feld des Königs. Mögliche Feldpaare, Ergebnisse und Training: [docs/qk_goal.md](docs/qk_goal.md).
+
 ### Funktionierender Stand vom 23.12.2026
 
 Der Stand, der am Arm gut lief (mit tieferem Stoß und versetztem Abstellen der Dame), ist als Git-Tag gesichert. So kommt man dorthin zurück:

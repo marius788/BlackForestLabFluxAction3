@@ -20,6 +20,10 @@ Adopted from mariorch22/lerobot-nexarm (cloud/server.py, Apache-2.0).
         python cloud/server.py --qk-policy outputs/rl/qk_sac/seed0/policy.pt
     with the client: cloud/client.py --joint-limits config/joint_limits_qk.json (see rl/qk_runtime.py)
 
+    Queens Kiss on free squares, phase 1 (rl/qk_goal_runtime.py), same packages; tools/run_qk_goal.ps1 starts both:
+    ... python cloud/server.py --qk-goal --qk-policy outputs/rl/qk_goal/seed0/best.pt
+    with the client: cloud/client.py --joint-limits config/joint_limits_qk_goal.json --task "Queens Kiss d4 c5"
+
 The server only listens on 127.0.0.1:8000 and is reached through an SSH tunnel.
 It keeps no state between requests: every plan resets the policy and both processors. The one
 exception is --rl-policy, which keeps its episode state (see RLStateModel).
@@ -64,6 +68,7 @@ WARMUP_TASK = "move the white pawn two squares forward"
 WARMUP_STATE = [-3.9, 21.6, -12.0, 61.7, -2.7, 36.4]  # a pose inside the chess training range
 RL_WARMUP_TASK = "move the white pawn from e2 to e4"  # the rl/ policies only know these pawn tasks
 QK_WARMUP_TASK = "Queens Kiss"
+QK_GOAL_WARMUP_TASK = "Queens Kiss d5 e5"
 RL_DIR = Path(__file__).resolve().parents[1] / "rl"
 
 
@@ -243,6 +248,34 @@ class QKVisionModel:
             return self.runner.step(
                 frame.state, decode_image_uint8(frame.image_scene), decode_image_uint8(frame.image_wrist)
             )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+
+class QKGoalModel(QKVisionModel):
+    """Queens Kiss on free squares, phase 1 (rl/qk_goal_runtime.py): the task text names the squares of Queen and King.
+
+    Without a policy file the arm drives the computed track alone. A pair that the arm cannot do is refused with the
+    reason before anything moves.
+    """
+
+    def __init__(self, policy_path: Path | None = None):
+        if str(RL_DIR) not in sys.path:
+            sys.path.insert(0, str(RL_DIR))
+        from qk_goal_runtime import QKGoalPolicyRunner, pair_from_task
+
+        self.runner, self.pair_from_task = QKGoalPolicyRunner(policy_path), pair_from_task
+        what = "computed track only" if policy_path is None else (
+            f"policy {Path(policy_path).resolve().parent.name}/{Path(policy_path).name}")
+        self.name = f"qk goal: {what} (cpu)"
+        self.task: str | None = None
+
+    def predict(self, request: PredictRequest) -> list[list[float]]:
+        try:
+            pair = self.runner.pair = self.pair_from_task(request.task)
+            if len(request.frames) == 1 or request.task != self.task:
+                print(f"qk goal: Queen {pair[:2]} -> King {pair[2:]}", flush=True)
+            return super().predict(request)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
@@ -514,6 +547,12 @@ def main():
         help="Queens Kiss vision policy from rl/qk_train.py (.pt), robot frame, CPU, scene + wrist images",
     )
     parser.add_argument(
+        "--qk-goal",
+        action="store_true",
+        help="Queens Kiss on free squares, phase 1: the task text names the squares, e.g. 'Queens Kiss d4 c5'; "
+        "--qk-policy is a policy of rl/qk_goal_train.py, without it the arm drives the computed track alone",
+    )
+    parser.add_argument(
         "--qk-model2",
         type=Path,
         help="three-stage Queens Kiss (rl/qk_pipeline.py): model 2 (.pt from rl/qk_phase2_train.py); "
@@ -592,6 +631,11 @@ def main():
         parser.error("--warmup-runs must be >= 0")
     if args.rl_policy is not None and args.qk_policy is not None:
         parser.error("--rl-policy and --qk-policy are mutually exclusive")
+    if args.qk_goal:
+        if args.rl_policy or args.qk_model2 or args.qk_push_steps != "off" or args.qk_place_shift != "off":
+            parser.error("--qk-goal cannot be combined with --rl-policy, --qk-model2, --qk-push-steps or --qk-place-shift")
+        if args.warmup_task == WARMUP_TASK:
+            args.warmup_task = QK_GOAL_WARMUP_TASK
     if args.qk_push_steps == "off":
         args.qk_push_steps = None
     else:
@@ -636,18 +680,18 @@ def main():
             if len(args.qk_park) != 5:
                 parser.error("--qk-park: five joint angles (pan, lift, elbow, wrist_flex, wrist_roll)")
     for flag, path in (("--rl-policy", args.rl_policy), ("--qk-policy", args.qk_policy)):
-        if path is None:
+        if path is None and not (args.qk_goal and flag == "--qk-policy"):
             continue
         if args.mock or args.mock_sweep or args.adapter or args.joint_map or args.compile:
             parser.error(f"{flag} cannot be combined with --mock, --mock-sweep, --adapter, --joint-map or --compile")
-        if not path.is_file():
+        if path is not None and not path.is_file():
             parser.error(f"{flag}: {path} not found")
         if args.warmup_task == WARMUP_TASK:
             args.warmup_task = RL_WARMUP_TASK if flag == "--rl-policy" else QK_WARMUP_TASK
     # Decided before the 80 s model load, so a wrong or unknown frame stops the start right away.
     mock = args.mock or args.mock_sweep
     try:
-        if args.rl_policy is not None or args.qk_policy is not None:  # trained in the robot frame
+        if args.rl_policy is not None or args.qk_policy is not None or args.qk_goal:  # trained in the robot frame
             joint_map, frame_note = None, "robot frame (rl policy, trained in the robot frame)"
         else:
             if not mock and args.adapter is None and args.joint_map is None and not args.no_joint_map:
@@ -663,6 +707,8 @@ def main():
     def base_model():
         if args.rl_policy is not None:
             return RLStateModel(args.rl_policy)
+        if args.qk_goal:
+            return QKGoalModel(args.qk_policy)
         if args.qk_policy is not None and args.qk_model2 is not None:
             return QKPipelineModel(
                 args.qk_policy, args.qk_model2, args.qk_vision_weights, args.qk_calibration,

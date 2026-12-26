@@ -114,12 +114,13 @@ def run_bc(args, device, ids, out: Path) -> None:
 
 
 # ------------------------------------------------------------------------------------------ SAC
-def run_sac(args, device, ids, out: Path) -> None:
+def run_sac(args, device, ids, out: Path, env=None, pool=None, extra_meta: dict | None = None, actor=None) -> None:
+    """env, pool, actor: residual environment, evaluation pool and start policy of another task (rl/qk_goal_train.py)."""
     residual = args.mode == "residual"
     if residual:
         from qk_residual_env import ResidualQueensKissEnv
-        env = ResidualQueensKissEnv(randomize=not args.no_dr, seed=args.seed, track_ids=ids, dr=env_dr(args))
-        actor = residual_policy(env.prop_dim, env.act_dim, sigma=args.sigma).to(device)
+        env = env or ResidualQueensKissEnv(randomize=not args.no_dr, seed=args.seed, track_ids=ids, dr=env_dr(args))
+        actor = actor or residual_policy(env.prop_dim, env.act_dim, sigma=args.sigma).to(device)
         demo_file = args.demos or DEMO_FILES["residual"]
         kind = "residual"
     else:
@@ -133,6 +134,8 @@ def run_sac(args, device, ids, out: Path) -> None:
     demos = load_demos(demo_file, device, prop_dim=env.prop_dim)
     log(f"demos {demo_file}: {demos.n_ep} episodes ({demos.n_ok} successful), {len(demos.replay)} transitions")
     agent = VisionSAC(actor, device, critic_lr=args.critic_lr, actor_lr=args.actor_lr, init_alpha=args.init_alpha)
+    if args.target_entropy is not None:
+        agent.target_entropy = args.target_entropy
     horizon = env.horizon
     online = PixelReplay(args.steps + args.steps // (50 if args.scene != "default" else horizon) + 4 + horizon, env.img_shape, env.prop_dim, env.act_dim,
                          device)
@@ -155,9 +158,10 @@ def run_sac(args, device, ids, out: Path) -> None:
         log(f"collapse protection: BC regulariser {args.bc_reg} -> {args.bc_reg_end} over {args.bc_reg_steps} steps "
             f"after step {actor_release} | actor delay {args.actor_delay} | init alpha {args.init_alpha}")
 
-    meta = {"kind": kind, "seed": args.seed, "track_ids": ids, "task": "queens_kiss", "scene": args.scene}
+    meta = {"kind": kind, "seed": args.seed, "track_ids": ids, "task": "queens_kiss", "scene": args.scene,
+            **(extra_meta or {})}
     (out / "ckpt").mkdir(parents=True, exist_ok=True)
-    pool = EvalPool(residual, args.workers, not args.no_dr, ids, dr=env_dr(args))
+    pool = pool or EvalPool(residual, args.workers, not args.no_dr, ids, dr=env_dr(args))
     hist: dict = {k: [] for k in ("steps", "succ", "ret", "phase1", "train_succ", "c_loss", "alpha", "q", "minutes",
                                   "bc_weight", "bc_loss")}
     hist["discarded"] = 0
@@ -226,7 +230,7 @@ def run_sac(args, device, ids, out: Path) -> None:
         f"{hist['steps'][best]} ({hist['succ'][best]:.0%})")
 
 
-def main():
+def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--mode", choices=("bc", "sac", "residual"), required=True)
     parser.add_argument("--seed", type=int, default=0)
@@ -245,6 +249,7 @@ def main():
     parser.add_argument("--critic-lr", type=float, default=3e-4)
     parser.add_argument("--actor-lr", type=float, default=1e-4)
     parser.add_argument("--init-alpha", type=float, default=0.1)
+    parser.add_argument("--target-entropy", type=float, help="default -6 (exploration std about 0.09 per joint)")
     parser.add_argument("--shift-pad", type=int, default=4,
                         help="random image shift in the SAC updates, +- pixels (8 mm of board offset are only 1-3 px)")
     parser.add_argument("--sigma", type=float, default=0.2, help="initial residual exploration std")
@@ -261,7 +266,10 @@ def main():
     parser.add_argument("--scene", choices=("default", "real", "real_sharp"), default="default",
                         help="real: measured colours, cameras and board pose, phase 1 only (residual)")
     parser.add_argument("--out-dir", type=Path)
-    args = parser.parse_args()
+    return parser
+
+
+def check_args(parser: argparse.ArgumentParser, args) -> None:
     if min(args.steps, args.batch, args.utd, args.eval_every, args.eval_episodes, args.n_step) < 1:
         parser.error("positive steps, batch, utd, eval counts and n_step required")
     if min(args.bc_reg, args.bc_reg_end, args.bc_reg_steps, args.warmup, args.actor_delay) < 0:
@@ -270,6 +278,11 @@ def main():
     if args.scene != "default" and args.mode != "residual":
         parser.error("--scene real* needs --mode residual")
 
+
+def main():
+    parser = make_parser()
+    args = parser.parse_args()
+    check_args(parser, args)
     set_seed(args.seed)
     torch.set_num_threads(2)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

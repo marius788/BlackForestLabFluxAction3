@@ -4,6 +4,8 @@ Board setup (5 pieces on the calibrated V3 workcell + red collection box):
   * w_queen_d1 on d5  -> pick up, knock over Black King on e5, place upright on e5
   * b_king_e8  on e5  -> knocked over, then picked up and tossed into collection_box
   * bystanders: w_rook_a1 (d2), w_king_e1 (g1), b_pawn_g7 (g3) -> must stay undisturbed
+  reset(queen_square=..., king_square=...) puts Queen and King on other squares; the Queen then has to end on the
+  King's square. The names queen_on_e5 / queen_e5_error_mm are kept for the existing reports and mean that square.
 
 Observation (when render_images=True, matching lab12_vision.NexArmVisionEnv):
   * obs["img"] : uint8 (6, 84, 84)  -- stacked RGB [scene (3,84,84), wrist (3,84,84)]
@@ -39,6 +41,7 @@ IMG_SIZE = 84
 QUEEN_BODY = "w_queen_d1"
 KING_BODY = "b_king_e8"
 BYSTANDER_BODIES = ("w_rook_a1", "w_king_e1", "b_pawn_g7")
+QUEEN_SQUARE, KING_SQUARE = QUEENS_KISS_LAYOUT[QUEEN_BODY], QUEENS_KISS_LAYOUT[KING_BODY]      # d5, e5
 
 # Box geometry from sim_v3/measurements.toml: center [-294, -365] mm, outer [90, 140, 75] mm, wall 3 mm, floor 4 mm.
 BOX_CENTER_XY = np.array([-0.294, -0.365], dtype=float)
@@ -224,7 +227,7 @@ class QueensKissChecker:
     LIFT_M = 0.010
     GRASP_S = 0.030
     RELEASE_S = 0.080
-    QUEEN_TARGET_RADIUS_M = 0.027   # within 0.75 square of e5 center
+    QUEEN_TARGET_RADIUS_M = 0.027   # within 0.75 square of the centre of the King's square
     QUEEN_HEIGHT_TOL_M = 0.005
     QUEEN_UPRIGHT_DEG = 20.0
     KING_TOPPLE_DEG = 42.0
@@ -237,13 +240,15 @@ class QueensKissChecker:
     # into the board goes far deeper.
     PENETRATION_M = 0.005
 
-    def __init__(self, robot: MujocoRobot):
+    def __init__(self, robot: MujocoRobot, queen_square: str = QUEEN_SQUARE, king_square: str = KING_SQUARE):
         model, data = robot.model, robot.data
         self.model, self.data = model, data
         board = robot.camera_cfg["board"]
         self.surface_z = float(board["surface_z"])
-        self.d5_xyz = np.asarray(square_to_world_xyz("d5", board), dtype=float)
-        self.e5_xyz = np.asarray(square_to_world_xyz("e5", board), dtype=float)
+        self.queen_square, self.king_square = queen_square, king_square
+        self.start_xyz = np.asarray(square_to_world_xyz(queen_square, board), dtype=float)
+        self.goal_xyz = np.asarray(square_to_world_xyz(king_square, board), dtype=float)
+        self.d5_xyz, self.e5_xyz = self.start_xyz, self.goal_xyz      # old names, used by tools/qk_offset_sweep.py
 
         self.queen = data.body(QUEEN_BODY)
         self.king = data.body(KING_BODY)
@@ -293,7 +298,7 @@ class QueensKissChecker:
         if float(k_pos[2]) > self.king_peak_z:
             self.king_peak_z = float(k_pos[2])
 
-        if self.king.xmat[8] < self.king_topple_cos or float(np.linalg.norm(k_pos[:2] - self.e5_xyz[:2])) >= self.KING_DISPLACE_M:
+        if self.king.xmat[8] < self.king_topple_cos or float(np.linalg.norm(k_pos[:2] - self.goal_xyz[:2])) >= self.KING_DISPLACE_M:
             self.king_was_toppled = True
 
         shift = np.linalg.norm(data.xpos[self.bystander_ids] - self.bystander_init, axis=1).max(initial=0.0)
@@ -328,12 +333,12 @@ class QueensKissChecker:
         if self.queen_hold_steps > self.queen_best_hold:
             self.queen_best_hold = self.queen_hold_steps
 
-        q_dist_e5 = float(np.linalg.norm(q_pos[:2] - self.e5_xyz[:2]))
+        q_dist_goal = float(np.linalg.norm(q_pos[:2] - self.goal_xyz[:2]))
         self.queen_settled = bool(
             not self.arm_geom[q_contacts].any()
             and self.queen.xmat[8] >= self.queen_upright_cos
             and abs(float(q_pos[2]) - self.surface_z) < self.QUEEN_HEIGHT_TOL_M
-            and q_dist_e5 <= self.QUEEN_TARGET_RADIUS_M
+            and q_dist_goal <= self.QUEEN_TARGET_RADIUS_M
         )
         self.queen_settled_steps = self.queen_settled_steps + 1 if self.queen_settled else 0
 
@@ -355,14 +360,14 @@ class QueensKissChecker:
 
     def checks(self) -> dict[str, bool]:
         q_pos = self.queen.xpos
-        q_dist_e5 = float(np.linalg.norm(q_pos[:2] - self.e5_xyz[:2]))
+        q_dist_goal = float(np.linalg.norm(q_pos[:2] - self.goal_xyz[:2]))
         return {
             "queen_grasp": self.queen_best_hold * self.dt >= self.GRASP_S,
             "queen_lift": (self.queen_peak_z - self.surface_z) >= self.LIFT_M,
             "king_toppled": self.king_was_toppled,
             "queen_on_e5": (
                 self.queen_settled_steps * self.dt >= self.RELEASE_S
-                and q_dist_e5 <= self.QUEEN_TARGET_RADIUS_M
+                and q_dist_goal <= self.QUEEN_TARGET_RADIUS_M
                 and self.queen.xmat[8] >= self.queen_upright_cos
             ),
             "king_in_box": self.king_box_steps * self.dt >= 0.050,
@@ -379,7 +384,7 @@ class QueensKissChecker:
 
     def result(self) -> dict:
         c = self.checks()
-        q_err = float(np.linalg.norm(self.queen.xpos[:2] - self.e5_xyz[:2])) * 1000.0
+        q_err = float(np.linalg.norm(self.queen.xpos[:2] - self.goal_xyz[:2])) * 1000.0
         k_box = float(np.linalg.norm(self.king.xpos[:2] - BOX_CENTER_XY)) * 1000.0
         return {
             "passed": all(c.values()),
@@ -415,6 +420,7 @@ class QueensKissEnv:
         task = json.loads(Path(task_file).read_text(encoding="utf-8"))
         self.task = task
         self.randomize = randomize
+        self.pause_frames = 0             # 30 Hz frames the arm waits for the new command at the start of a step
         self.render_images = render_images
         self.dr = {**DEFAULT_QK_DR, **(dr or {})}
         self.p_home = float(self.dr.get("p_home", p_home))
@@ -553,7 +559,7 @@ class QueensKissEnv:
         k_pos = c.king.xpos
         sz = c.surface_z
 
-        # Stage 1 & 2: Queen from d5 -> knock over King -> upright on e5
+        # Stage 1 & 2: Queen from her square -> knock over King -> upright on his square
         if not c.phase1_done():
             q_grasp_pt = q_pos + np.array([0.0, 0.0, 0.038])
             d_grip_q = float(np.linalg.norm(pinch - q_grasp_pt))
@@ -561,8 +567,8 @@ class QueensKissEnv:
             touch_q = 0.25 * (int(c.queen_left) + int(c.queen_right))
             q_lift = min(max(float(q_pos[2] - sz) / 0.025, 0.0), 1.0)
             lift_score = 1.0 * q_lift if (c.queen_left and c.queen_right) else 0.2 * q_lift
-            d_q_e5 = float(np.linalg.norm(q_pos[:2] - c.e5_xyz[:2]))
-            carry_q = 1.2 * (1.0 - math.tanh(12.0 * d_q_e5))
+            d_q_goal = float(np.linalg.norm(q_pos[:2] - c.goal_xyz[:2]))
+            carry_q = 1.2 * (1.0 - math.tanh(12.0 * d_q_goal))
             topple_bonus = 1.2 if c.king_was_toppled else 0.0
             settle_bonus = 0.8 if c.queen_settled else 0.0
             return reach_q + touch_q + lift_score + carry_q + topple_bonus + settle_bonus
@@ -596,7 +602,19 @@ class QueensKissEnv:
         img = self._fisheye.render_stacked(self.robot.data, gain=self._gain)
         return {"img": img, "prop": prop}
 
-    def reset(self, start_state=None, queen_offset=None, king_offset=None):
+    def _square_shift(self, queen_square: str, king_square: str) -> tuple[np.ndarray, np.ndarray]:
+        """Displacement (m) of Queen and King from the squares of the scene file (d5, e5)."""
+        taken = {QUEENS_KISS_LAYOUT[b]: b for b in BYSTANDER_BODIES}
+        if queen_square == king_square or queen_square in taken or king_square in taken:
+            raise ValueError(f"Queen on {queen_square}, King on {king_square}: two different squares, "
+                             f"none of {', '.join(taken)} (bystanders)")
+        xy = {s: np.asarray(square_to_world_xyz(s, self.board)[:2]) for s in
+              (queen_square, king_square, QUEEN_SQUARE, KING_SQUARE)}
+        return xy[queen_square] - xy[QUEEN_SQUARE], xy[king_square] - xy[KING_SQUARE]
+
+    def reset(self, start_state=None, queen_offset=None, king_offset=None,
+              queen_square: str = QUEEN_SQUARE, king_square: str = KING_SQUARE):
+        queen_shift, king_shift = self._square_shift(queen_square, king_square)
         m, d = self.robot.model, self.robot.data
         m.body_pos[self._mount] = self._mount_pos
         m.cam_pos[:], m.cam_quat[:] = self._cam_pos0, self._cam_quat0
@@ -675,8 +693,8 @@ class QueensKissEnv:
 
         self.cmd = np.clip(pose, self.low, self.high)
         self._set_arm(self.cmd)
-        self._shift_piece_xy(QUEEN_BODY, float(q_off[0]), float(q_off[1]))
-        self._shift_piece_xy(KING_BODY, float(k_off[0]), float(k_off[1]))
+        self._shift_piece_xy(QUEEN_BODY, *(queen_shift + q_off).tolist())
+        self._shift_piece_xy(KING_BODY, *(king_shift + k_off).tolist())
         self.robot.step_physics(40)
         d.time = 0.0
 
@@ -687,12 +705,14 @@ class QueensKissEnv:
         self._bystander_penalized = False
         self._pen_penalized = False
         self._history = collections.deque([self._joint_degrees()] * (latency + 1), maxlen=latency + 1)
-        self.checker = QueensKissChecker(self.robot)
+        self.checker = QueensKissChecker(self.robot, queen_square, king_square)
         self.checker.QUEEN_TARGET_RADIUS_M = float(
             self.dr.get("queen_target_radius_m", QueensKissChecker.QUEEN_TARGET_RADIUS_M))
         self.checker.observe()
         self._prev_pot = self._potential()
         self.episode_params = {
+            "queen_square": queen_square,
+            "king_square": king_square,
             "queen_offset_m": q_off.tolist(),
             "king_offset_m": k_off.tolist(),
             "board_offset_m": b_off.tolist(),
@@ -741,9 +761,9 @@ class QueensKissEnv:
 
         hit_bystander = False
         stable = True
-        for k in range(1, FRAMES_PER_STEP + 1):
-            self.checker.frame = self.t * FRAMES_PER_STEP + k - 1
-            sub = prev_cmd + (self.cmd - prev_cmd) * (k / FRAMES_PER_STEP)
+        for k in range(1 - self.pause_frames, FRAMES_PER_STEP + 1):
+            self.checker.frame = self.t * FRAMES_PER_STEP + max(k, 1) - 1
+            sub = prev_cmd + (self.cmd - prev_cmd) * (max(k, 0) / FRAMES_PER_STEP)
             expected_time = self.robot.data.time + 1.0 / self.robot.fps
             self.robot.send_action(dict(zip(KEYS, sub.tolist(), strict=True)), on_substep=self.checker.observe)
             hit_bystander = hit_bystander or self.checker.bystander_hit_now

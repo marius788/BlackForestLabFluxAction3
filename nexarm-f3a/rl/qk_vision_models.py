@@ -231,9 +231,10 @@ def load_demos(cache: Path, device, prop_dim: int | None = None) -> Demos:
 
 # ============================================================================ behaviour cloning
 def bc_train(policy: PixelPolicy, demos: Demos, steps: int = 20_000, batch: int = 256, lr: float = 1e-3,
-             val_frac: float = 0.1, eval_every: int = 500, seed: int = 0, log=print) -> dict:
+             val_frac: float = 0.1, eval_every: int = 500, seed: int = 0, log=print, augment=None) -> dict:
     """Regress tanh(mu) onto the clean demo actions of successful episodes (lab12 bc_pretrain) with
-    random_shift(pad=4), CosineAnnealingLR, and early stopping on held-out successful episodes."""
+    random_shift(pad=4), CosineAnnealingLR, and early stopping on held-out successful episodes.
+    augment(prop, action) may change a training batch (rl/qk_goal_train.py)."""
     rb, idx = demos.replay, demos.succ_idx
     if not len(idx):
         raise ValueError("no successful demonstration episodes")
@@ -255,8 +256,11 @@ def bc_train(policy: PixelPolicy, demos: Demos, steps: int = 20_000, batch: int 
     for k in range(1, steps + 1):
         policy.train()
         j = tr_idx[torch.randint(0, len(tr_idx), (batch,), device=idx.device)]
-        mu, _ = policy(random_shift(rb.img[j]), rb.prop[j])
-        loss = F.mse_loss(torch.tanh(mu), demos.clean[j])
+        prop, action = rb.prop[j], demos.clean[j]
+        if augment is not None:
+            prop, action = augment(prop, action)
+        mu, _ = policy(random_shift(rb.img[j]), prop)
+        loss = F.mse_loss(torch.tanh(mu), action)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
