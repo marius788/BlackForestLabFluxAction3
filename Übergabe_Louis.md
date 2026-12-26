@@ -48,10 +48,28 @@ Die erste Zeile gilt für fünf Testpaare, die zweite für 200 Feldpaare, die da
 |---|---|
 | **Queens Kiss d5→e5 am echten Arm** | Am 24.12. waren 4 von 7 Läufen komplett erfolgreich, die letzten drei in Folge. Startbefehl: [Bester Stand vom 24.12.2026](nexarm-f3a/README.md#bester-stand-vom-24122026) |
 | **Berechnete Bahn für freie Felder** | Funktioniert ohne eigene Demo für 2559 von 3660 Feldpaaren. In der Simulation gelingen 93 bis 98 %, am Arm ist sie noch nicht gefahren. |
-| **RL-Netz, das diese Bahn korrigiert** | Kein Gewinn: 184 statt 196 von 200 Episoden auf fünf Testpaaren. |
-| **Netz ohne Bahn** | Fährt auch auf Feldern, die es nie gesehen hat: 74 % in der Simulation. Darum geht es im Kontrolllauf. |
 
 Die Aufgabe am Arm läuft in drei Stufen: Modell 1 greift die Dame, stößt den König um und stellt die Dame ab. Dann misst die Brettkamera, wo der König liegt. Modell 2 greift ihn und wirft ihn in die Kiste. Die Arbeit an freien Feldern betrifft bisher nur Modell 1.
+
+### Trainierte Modelle
+
+Auf GitHub, Ordner `nexarm-f3a/policies/queens_kiss_v2/`:
+
+| Modell | Was es macht | Ergebnis | Datei |
+|---|---|---|---|
+| **Modell 1, aktuell** | Dame greifen, König umstoßen, Dame abstellen (nur d5→e5) | Echter Arm: 4 von 7 Läufen komplett erfolgreich | `qk_real_sharp/seed2/policy.pt` |
+| Modell 1, älter | Dasselbe. Braucht am Arm zwei Handkorrekturen, ist aber noch die Voreinstellung des Startskripts | Simulation: 76 % für die ganze Aufgabe | `qk_residual/seed4/policy.pt` |
+| **Königsmessung** | Erkennt im Bild der Brettkamera, ob der König liegt und wo | 49 von 49 zurückgehaltenen echten Bildern richtig als stehend oder liegend erkannt | `vision/julius_b_e003.pt` |
+| **Modell 2** | König greifen und in die Kiste werfen | Simulation: 81 %, ohne RL 72 % (bei 5 mm und 10° Messfehler) | `qk_p2_residual/seed0/policy.pt` |
+
+Weitere Vergleichsmodelle mit Ergebnissen: [Modellübersicht](nexarm-f3a/policies/queens_kiss_v2/README.md).
+
+Die Netze für freie Felder liegen noch nicht auf GitHub, sondern auf dem Server unter `/data/keckmarius/queens_kiss/nexarm-f3a/outputs/rl/`. Beide sind bisher nur in der Simulation gefahren:
+
+| Modell | Ergebnis | Datei |
+|---|---|---|
+| Netz auf der berechneten Bahn | 92 % auf fünf Testpaaren. Die Bahn allein schafft 98 %, das RL bringt hier also keinen Gewinn | `qk_goal/seed0/best.pt` |
+| **Netz ohne Bahn** | 88 % auf den Testpaaren, 74 % auf Feldern, die es nie gesehen hat. Darum geht es im Kontrolllauf | `qk_goal_no_track/seed0/best.pt` |
 
 ## 3. Woran wir gerade arbeiten
 
@@ -88,7 +106,7 @@ Ergebnis des großen Laufs vom 26.12. (ein Seed, 200 Episoden je Wert). Erfolg h
 | Stand, der am Arm läuft | Branch `main` |
 | Code für freie Felder | Branch [`feature/qk-goal`](https://github.com/marius788/BlackForestLabFluxAction3/tree/feature/qk-goal), Dateien `nexarm-f3a/rl/qk_goal_*.py` |
 | Ausführliche Doku mit allen Zahlen | [`nexarm-f3a/docs/qk_goal.md`](https://github.com/marius788/BlackForestLabFluxAction3/blob/feature/qk-goal/nexarm-f3a/docs/qk_goal.md) in diesem Branch |
-| Trainierte Netze auf dem Server | `/data/keckmarius/queens_kiss/nexarm-f3a/outputs/rl/`, darin `qk_goal_no_track` (nach dem Üben), `qk_goal_no_track_bc` (nur Demos), `qk_goal` (Netz auf der Bahn) |
+| Trainierte Modelle | siehe Abschnitt 2 |
 | Protokolle der Jobs | `/data/keckmarius/queens_kiss/logs/` |
 | Einrichtung am eigenen Rechner | [README](README.md#installation) |
 
