@@ -120,16 +120,22 @@ class MatchedBase(QKPhase2Base):
             and self._lift_done
             and self._settle_t > self.SETTLE_MAX_STEPS - 3
         ):
-            self.frames.append((self.env.t / 10, self.render.frame()))
+            self._capture_frame()
         return action
+
+    def _capture_frame(self):
+        self.frames.append((self.env.t / 10, self.render.frame()))
 
     def _plan_king(self):
         if self.capture:
-            self.frames.append((self.env.t / 10, self.render.frame()))
+            self._capture_frame()
         self.signature = np.r_[self.env.t, self.env.robot.data.qpos, self.env.robot.data.qvel].copy()
         self.measured = self.provider.measure(self)
         if self.measured is None:
             return False
+        return self._plan_measured()
+
+    def _plan_measured(self):
         # Ground truth is used for scoring only after measurement has finished.
         p, a = self.measured
         gt, ax = self.king_true()

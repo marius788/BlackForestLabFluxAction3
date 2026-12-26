@@ -220,3 +220,53 @@ def test_live_batch_counts_rejections_separately():
         "success": 0,
         "rejections": {"uncertain": 1, "phase1_failed": 1},
     }
+
+
+def test_retry_waits_then_aborts_or_plans_only_from_released_pose():
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from vision.pipeline_demo import CameraTrialBase
+
+    base = object.__new__(CameraTrialBase)
+    base.trace_enabled = False
+    base.env = SimpleNamespace(t=14, cmd=np.zeros(6))
+    base.render = SimpleNamespace(frame=lambda: np.zeros((2, 2, 3)))
+    base.mode = "lift"
+    base.frames = []
+    base.measured = None
+    base.retry_steps = 20
+    base.SETTLE_MAX_STEPS = 12
+    base._settle_t = 13
+    base._plan_measured = lambda: pytest.fail("should not call IK without a released pose")
+    base.provider = SimpleNamespace(observe=lambda *_: replace(point(), rejection_reason="settling"))
+    base._sample_while_waiting()
+    assert base.mode == "lift" and base.measured is None
+    base._settle_t = 33
+    base._sample_while_waiting()
+    assert base.mode == "abort" and base.abort_reason == "settling"
+    base.mode = "lift"
+    base.provider.observe = lambda *_: replace(point(), valid=True, stable=True)
+    base._plan_measured = lambda: base.measured is not None
+    base._sample_while_waiting()
+    assert base.mode == "pick" and base.measured is not None
+
+
+def test_preview_does_not_advance_measurement_noise():
+    from types import SimpleNamespace
+
+    from vision.synthetic import Render
+
+    class Sensor:
+        rng = np.random.default_rng(123)
+
+        def __call__(self, image):
+            return self.rng.integers(0, 10_000)
+
+    renderer = object.__new__(Render)
+    renderer.cam = Sensor()
+    renderer.r = SimpleNamespace(render=lambda: None)
+    renderer.update = lambda: None
+    renderer.frame(rng=np.random.default_rng(8))
+    expected = np.random.default_rng(123).integers(0, 10_000)
+    assert renderer.frame() == expected

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter
 
@@ -42,6 +43,12 @@ class DisplayProvider(FramesProvider):
         super().__init__(provider, frames)
         self.observations = []
 
+    def observe(self, t, frame):
+        start = perf_counter()
+        pose = self.provider(frame, t, True)
+        self.observations.append((t, frame, pose, (perf_counter() - start) * 1000))
+        return pose
+
     def measure(self, base):
         self.observations.clear()
         self.provider.gate.history.clear()
@@ -50,14 +57,69 @@ class DisplayProvider(FramesProvider):
             base.abort_reason = "missing_frames"
             return None
         for t, frame in self.frames:
-            start = perf_counter()
-            pose = self.provider(frame, t, True)
-            self.observations.append((t, frame, pose, (perf_counter() - start) * 1000))
+            pose = self.observe(t, frame)
         base.detected = pose.detected
         if not pose.valid:
             base.abort_reason = pose.rejection_reason
             return None
         return pose.measurement()
+
+
+class CameraTrialBase(MatchedBase):
+    """Simulation diagnostics record truth alongside images. The provider receives RGB only."""
+
+    trace_enabled = False
+    retry_steps = 0
+
+    def reset(self, *args, **kwargs):
+        self.truth = {}
+        return super().reset(*args, **kwargs)
+
+    def _capture_frame(self):
+        super()._capture_frame()
+        if self.trace_enabled:
+            point, axis = self.king_true()
+            self.truth[self.frames[-1][0]] = {
+                "xyz_m": point.tolist(),
+                "axis_xyz": axis.tolist(),
+            }
+
+    def trace(self):
+        return [
+            {"t": t, "pose": asdict(pose), "truth": self.truth[t]}
+            for t, _, pose, _ in self.provider.observations
+        ]
+
+    def clean_action(self):
+        if not self.retry_steps or self.mode != "lift":
+            return super().clean_action()
+        if not self._lift_done:
+            self._lift_done = self._advance()
+        if self._lift_done:
+            self._settle_t += 1
+            if self._settle_t > self.SETTLE_MAX_STEPS - 3:
+                self._sample_while_waiting()
+        wp = self.plan[0]
+        return self._step_to(wp.q, wp.grip, wp.speed)
+
+    def _sample_while_waiting(self):
+        from qk_expert import GRIP_OPEN, Waypoint
+
+        self._capture_frame()
+        pose = self.provider.observe(*self.frames[-1])
+        self.detected = pose.detected
+        if pose.valid:
+            self.measured = pose.measurement()
+            if self._plan_measured():
+                self.mode = "pick"
+                return
+        elif self._settle_t < self.SETTLE_MAX_STEPS + 1 + self.retry_steps:
+            return
+        else:
+            self.abort_reason = pose.rejection_reason or "measurement_timeout"
+        self.mode = "abort"
+        self.plan = [Waypoint(self.env.cmd[:5].copy(), GRIP_OPEN, None, steps=10_000, name="abort")]
+        self.wp_t = 0
 
 
 def simulate(args, save):
@@ -79,7 +141,9 @@ def simulate(args, save):
         randomize=not args.nominal,
     )
     e = env.env
-    base = env.base = MatchedBase(e, env.tracks, meta["track_ids"], toss=meta["toss"])
+    base = env.base = CameraTrialBase(e, env.tracks, meta["track_ids"], toss=meta["toss"])
+    base.trace_enabled = getattr(args, "trace", False)
+    base.retry_steps = getattr(args, "retry_steps", 0)
     base.SETTLE_MAX_STEPS = args.wait_steps
     base.capture = True
     base.frames = []
@@ -87,6 +151,7 @@ def simulate(args, save):
     policy_cam = FastFisheye84(e.robot.model, e.robot.camera_cfg)
     nominal_fovy = float(e.robot.model.camera("scene").fovy[0])
     base.render = Render(e.robot, args.seed)
+    preview_rng = np.random.default_rng([args.seed, args.scenario, 1])
     markers = [0, None, None]
     n = 0
 
@@ -95,7 +160,9 @@ def simulate(args, save):
         if markers[stage - 1] is None:
             markers[stage - 1] = n / 10
         if save is not None:
-            save(panel(base.render.frame() if frame is None else frame, stage, detail, overlay))
+            save(
+                panel(base.render.frame(rng=preview_rng) if frame is None else frame, stage, detail, overlay)
+            )
         n += 1
 
     try:
@@ -188,6 +255,8 @@ def simulate(args, save):
                 last_overlay,
             )
         result.update(measured=base.measured is not None, abort=base.abort_reason)
+        if base.trace_enabled:
+            result["camera_trace"] = base.trace()
         if base.mode == "abort" or base.measured is None:
             for _ in range(15):
                 record(2, "Stopp vor dem Griff | Messung ohne Freigabe", overlay=last_overlay)
@@ -221,6 +290,8 @@ def simulate(args, save):
 def main(args):
     if not 3 <= args.wait_steps <= 15:
         raise ValueError("wait_steps must be 3..15")
+    if not 0 <= args.retry_steps <= 30:
+        raise ValueError("retry_steps must be 0..30")
     torch.set_num_threads(4)
     args.out.mkdir(parents=True, exist_ok=False)
     with av.open(str(args.out / "simulation.mp4"), "w") as video:
@@ -276,6 +347,8 @@ if __name__ == "__main__":
     parser.add_argument("--scenario", type=int, default=0)
     parser.add_argument("--seed", type=int, default=21132)
     parser.add_argument("--wait-steps", type=int, default=12)
+    parser.add_argument("--retry-steps", type=int, default=0)
+    parser.add_argument("--trace", action="store_true")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--nominal", action="store_true")
     main(parser.parse_args())

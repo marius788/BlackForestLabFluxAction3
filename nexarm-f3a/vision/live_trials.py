@@ -86,8 +86,8 @@ def summary(rows):
 
 def run(a):
     torch.set_num_threads(4)
-    if a.episodes < 1 or not 3 <= a.wait_steps <= 15:
-        raise ValueError("episodes must be positive and wait_steps must be 3..15")
+    if a.episodes < 1 or not 3 <= a.wait_steps <= 15 or not 0 <= a.retry_steps <= 30:
+        raise ValueError("episodes must be positive, wait_steps 3..15 and retry_steps 0..30")
     a.out.mkdir(parents=True, exist_ok=False)
     view = None if a.headless else LiveView()
     rows = []
@@ -105,7 +105,7 @@ def run(a):
                 row = {"seed": a.seed, **result}
                 rows.append(row)
                 print(json.dumps(row), file=stream, flush=True)
-                print(json.dumps(row), flush=True)
+                print(json.dumps({k: v for k, v in row.items() if k != "camera_trace"}), flush=True)
     except ViewerClosed:
         pass
     finally:
@@ -137,6 +137,8 @@ if __name__ == "__main__":
     p.add_argument("--seed", required=True, type=int)
     p.add_argument("--start", type=int, default=0)
     p.add_argument("--wait-steps", type=int, default=12)
+    p.add_argument("--retry-steps", type=int, default=0)
+    p.add_argument("--trace", action="store_true")
     p.add_argument("--device", default="cpu")
     p.add_argument("--nominal", action="store_true")
     p.add_argument("--headless", action="store_true")

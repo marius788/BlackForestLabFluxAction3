@@ -35,9 +35,17 @@ class Render:
         self.r.update_scene(self.robot.data, camera="scene")
         self.view.apply(self.r.scene)
 
-    def frame(self):
+    def frame(self, *, rng=None):
         self.update()
-        return self.cam(self.r.render())
+        source = self.r.render()
+        if rng is None:
+            return self.cam(source)
+        previous = self.cam.rng
+        self.cam.rng = rng
+        try:
+            return self.cam(source)
+        finally:
+            self.cam.rng = previous
 
     def mask(self, ids):
         self.r.enable_segmentation_rendering()
