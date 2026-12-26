@@ -204,6 +204,10 @@ ssh sztu-gpu TRACK=no bash /data/keckmarius/queens_kiss/nexarm-f3a/rl/slurm/qk_g
 | Reihe 7 | 3 von 19 | 9,2 mm | 12 von 19 | 8,9 mm | 17 von 19 | 9,1 mm | 19 von 19 | 9,3 mm |
 | **zusammen** | 46 von 200 | 9,2 mm | 147 von 200 | 7,6 mm | 186 von 200 | 5,5 mm | 190 von 200 | 2,1 mm |
 
+**Woran scheitert das Netz auf neuen Paaren?** In 31 der 53 Fehlversuche klappen Griff und Stoß, aber die Dame steht am Ende zu ungenau oder kippt. In 20 greift das Netz schon die Dame nicht sauber. Der König fällt in 195 von 200 Episoden. Nur 7 der 53 Paare misslingen auch der berechneten Bahn.
+
+**Beide Netze** liegen in `policies/queens_kiss_v2/`: `qk_goal/seed0` (korrigiert die Bahn) und `qk_goal_no_track/seed0` (fährt ohne Bahn).
+
 **War das wirklich das Üben? Das ist nicht bewiesen.**
 
 - **Der Vergleich mit „nur Demos“ ist unfair.** Dieses Netz stammt von Lernschritt 500 der 40 000, weil dort der Fehler auf zurückgehaltenen Demos am kleinsten war. Wie gut ein Netz allein fährt, sagt dieser Fehler aber kaum voraus.
@@ -231,7 +235,7 @@ sbatch -p gpu0 --array=0 --cpus-per-task=24 --mem=64G --time=00:50:00 -J qk_g_co
 ```powershell
 .\tools\run_qk_goal.ps1 -Pair d4c5 -DryRun      # keine Bewegung
 .\tools\run_qk_goal.ps1 -Pair d4c5              # nur berechnete Bahn, der Arm bewegt sich
-.\tools\run_qk_goal.ps1 -Pair d4c5 -Policy outputs\rl\qk_goal\seed0\best.pt
+.\tools\run_qk_goal.ps1 -Pair d4c5 -Policy policies\queens_kiss_v2\qk_goal\seed0\policy.pt
 ```
 
 - `-Pair`: erst das Feld der Dame, dann das Feld des Königs. Ein unmögliches Paar wird mit Begründung abgelehnt, bevor sich etwas bewegt.
@@ -241,7 +245,7 @@ sbatch -p gpu0 --array=0 --cpus-per-task=24 --mem=64G --time=00:50:00 -J qk_g_co
 **Auswertung der Aufnahmen.** `tools/qk_goal_report.py` misst für jeden Lauf das Stoßtempo und den Abstellfehler aus der Brettkamera. Mit `--policy` laufen die aufgenommenen Bilder zusätzlich durch das Netz. So ist vor der ersten Fahrt mit Netz zu sehen, ob es die Dame auf echten Bildern in die richtige Richtung schiebt.
 
 ```powershell
-uv run --project plugin --with mujoco --with opencv-python-headless python tools/qk_goal_report.py outputs/runs/qk_goal_d4c5_01 --policy outputs/rl/qk_goal/seed0/best.pt --sheet bild.jpg
+uv run --project plugin --with mujoco --with opencv-python-headless python tools/qk_goal_report.py outputs/runs/qk_goal_d4c5_01 --policy policies/queens_kiss_v2/qk_goal/seed0/policy.pt --sheet bild.jpg
 ```
 
 Vergleichswert: In sechs Läufen vom 24.12. mit dem alten Netz auf d5→e5 stand die Dame 5 bis 15 mm neben der Feldmitte, im Median 11 mm.

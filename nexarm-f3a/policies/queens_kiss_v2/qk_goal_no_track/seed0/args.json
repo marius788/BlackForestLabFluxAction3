@@ -1,0 +1,23 @@
+{
+ "init": "outputs/rl/qk_goal_no_track_bc/seed0/policy.pt",
+ "demos": "outputs/rl/qk_goal_no_track_demos.npz",
+ "seed": "0",
+ "rounds": "100",
+ "hours": "2.5",
+ "episodes": "320",
+ "updates": "3000",
+ "batch": "256",
+ "lr": "0.0003",
+ "aim": "0.15",
+ "arm": "0.4",
+ "noise": "0.03",
+ "keep": "3",
+ "share": "0.75",
+ "eval_every": "2",
+ "eval_episodes": "100",
+ "workers": "24",
+ "pairs": "None",
+ "scene": "real_sharp",
+ "out_dir": "outputs/rl/qk_goal_no_track/seed0",
+ "actor_delay": "-1"
+}

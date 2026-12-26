@@ -40,6 +40,21 @@ The `step_300000.pt` files of the 600k residual seeds are their 300k checkpoints
 `qk_real_sharp/seed2/policy.pt`: Vision-Residual-SAC for phase 1 only, trained in the `real_sharp` scene (job 804, step 70000 of 100000, code 021f54f plus
 local changes). Simulation: 45 of 50 on the selection scenarios, not evaluated on fresh ones. Real arm: 4 of 7 runs fully successful, see `docs/qk_sim2real.md`.
 
+## Networks for free squares (2026-12-25 and 2026-12-26)
+
+Phase 1 on any pair of squares: the King falls and the Queen stands on his square. One seed each, simulation only, **not tested on the real arm**.
+Final test with 200 episodes per value, details in `docs/qk_goal.md`.
+
+| file | how it drives | 5 test pairs | 200 pairs it has never seen |
+|---|---|---|---|
+| `qk_goal/seed0/policy.pt` | corrects the computed base track (job 889, step 35000 of 100000) | 92 % | not tested |
+| `qk_goal_no_track/seed0/policy.pt` | drives alone, without a base track (job 922, after 1280 of 32000 tries) | 88 % | 74 % |
+| no network, computed base track only | | 98 % | 93 % |
+
+The computed track alone is still better than both networks. Check `qk_goal_no_track` on real camera images before it drives the arm.
+
+    uv run --offline --project plugin --no-sync --with mujoco python rl/qk_goal_env.py eval --policy policies/queens_kiss_v2/qk_goal_no_track/seed0/policy.pt --what track expert --pairs new --episodes 200 --workers 8
+
 ## Use
 
 Run these commands from `nexarm-f3a/`.
