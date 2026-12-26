@@ -1,0 +1,100 @@
+# Übergabe an Louis
+
+Stand: 26.12.2026
+
+**Worum es geht:** Bei Queens Kiss greift der Arm die Dame, stößt mit ihr den König um und stellt sie auf sein Feld. Danach wirft er den König in die Kiste. Am echten Arm klappt das bisher für ein festes Feldpaar: Dame auf d5, König auf e5. Gerade arbeiten wir daran, dass beide Felder frei wählbar sind.
+
+**Was jetzt ansteht:** ein Kontrolllauf auf `sztu-gpu`, 20 bis 30 Minuten. Er klärt, ob unser RL wirklich etwas beiträgt. Von unterwegs ist der Server nicht erreichbar, deshalb geht der Lauf an dich.
+
+## 1. Kontrolllauf starten
+
+Du brauchst Zugang zu `sztu-gpu` und Schreibrechte in `/data/keckmarius/queens_kiss`. Code, Demos und Startnetz liegen dort schon bereit.
+
+Auf dem Server ausführen:
+
+```bash
+tmux new-session -d -s qk_keepalive "sleep 2h"    # hält deine Anmeldung offen, sonst können Prozesse des Laufs abbrechen
+cd /data/keckmarius/queens_kiss/nexarm-f3a/rl/slurm
+export QK_INIT=qk_goal_no_track_bc QK_TEST_PAIRS="test new"
+sbatch -p gpu0 --array=0 --cpus-per-task=24 --mem=64G --time=00:50:00 -J qk_g_control \
+    --export=ALL,QK_RUN_NAME=qk_goal_no_track_demos_only qk_goal.sbatch practice \
+    --share 0 --rounds 20 --episodes 24 --demos outputs/rl/qk_goal_no_track_demos.npz
+squeue --me
+```
+
+`--share 0` ist der einzige inhaltliche Unterschied zum großen Lauf: Das Netz lernt nur aus Demos, nicht aus eigenen Versuchen. Die Option ist am Laptop getestet, der ganze Befehl lief auf dem Server noch nicht.
+
+**Ergebnis ablesen**, wenn der Job fertig ist:
+
+```bash
+grep "^policy (" /data/keckmarius/queens_kiss/logs/qk_g_control_*_0.log
+```
+
+Die erste Zeile gilt für fünf Testpaare, die zweite für 200 Feldpaare, die das Netz nie gesehen hat. Entscheidend ist die zweite. Als Faustregel:
+
+| Erfolg in der zweiten Zeile | Bedeutung |
+|---|---|
+| etwa 74 % oder mehr | Die eigenen Versuche haben nichts beigetragen. Der Gewinn kam vom längeren Lernen aus Demos. |
+| unter etwa 62 % | Die eigenen Versuche helfen. |
+| dazwischen | Unklar, dann braucht es einen zweiten Seed. |
+
+**Danach bitte zurückschicken** (zusammen gut 1 MB): `final_test.json`, `final_new.json`, `hist.json` und `best.pt` aus `/data/keckmarius/queens_kiss/nexarm-f3a/outputs/rl/qk_goal_no_track_demos_only/seed0/`.
+
+**Keine Schreibrechte in dem Ordner?** Dann `/data/keckmarius/queens_kiss` ohne `outputs` in einen eigenen Ordner kopieren, dazu aus `outputs/rl` die Demos (`qk_goal_no_track_demos.npz`) und das Startnetz (`qk_goal_no_track_bc/`). `QK_ROOT` auf den neuen Ordner setzen (siehe `rl/slurm/qk_common.sh`) und bei `sbatch` mit `-o` einen eigenen Pfad für das Protokoll angeben. Dieser Weg ist nicht getestet.
+
+## 2. Was wir schon haben
+
+| Baustein | Stand |
+|---|---|
+| **Queens Kiss d5→e5 am echten Arm** | Am 24.12. waren 4 von 7 Läufen komplett erfolgreich, die letzten drei in Folge. Startbefehl: [Bester Stand vom 24.12.2026](nexarm-f3a/README.md#bester-stand-vom-24122026) |
+| **Berechnete Bahn für freie Felder** | Funktioniert ohne eigene Demo für 2559 von 3660 Feldpaaren. In der Simulation gelingen 93 bis 98 %, am Arm ist sie noch nicht gefahren. |
+| **RL-Netz, das diese Bahn korrigiert** | Kein Gewinn: 184 statt 196 von 200 Episoden auf fünf Testpaaren. |
+| **Netz ohne Bahn** | Fährt auch auf Feldern, die es nie gesehen hat: 74 % in der Simulation. Darum geht es im Kontrolllauf. |
+
+Die Aufgabe am Arm läuft in drei Stufen: Modell 1 greift die Dame, stößt den König um und stellt die Dame ab. Dann misst die Brettkamera, wo der König liegt. Modell 2 greift ihn und wirft ihn in die Kiste. Die Arbeit an freien Feldern betrifft bisher nur Modell 1.
+
+## 3. Woran wir gerade arbeiten
+
+Das RL soll neue Felder selbst beherrschen und nicht nur einer berechneten Bahn folgen. Dafür fährt das Netz ohne Bahn, nur mit Kamerabildern, Gelenkwinkeln, einer Uhr und den beiden Feldern:
+
+1. Es lernt zuerst aus 600 Demos auf 200 Feldpaaren. Die Demos stammen aus der Simulation.
+2. Dann übt es 1662 Feldpaare in der Simulation und lernt aus seinen besten eigenen Versuchen.
+
+Ergebnis des großen Laufs vom 26.12. (ein Seed, 200 Episoden je Wert). Erfolg heißt: König liegt, Dame steht auf seinem Feld.
+
+| Erfolg in der Simulation | 5 Testpaare | 200 nie gesehene Paare |
+|---|---|---|
+| nur Demos | 53 % | 23 % |
+| nach dem Üben | 88 % | 74 % |
+| berechnete Bahn | 98 % | 93 % |
+
+**Warum das noch kein Beleg für das RL ist:**
+
+- Das Netz „nur Demos“ ist kaum trainiert. Unsere Auswahlregel hat den Stand nach 500 von 40 000 Lernschritten genommen.
+- Der Sprung kam ganz am Anfang des Übens, als der Lernstoff noch zu über 90 % aus Demos bestand.
+- Je mehr eigene Versuche dazukamen, desto schlechter wurde das Netz: von 83 % auf rund 50 %. Die Werte in der Tabelle stammen vom besten Stand davor.
+
+## 4. Wie es danach weitergeht
+
+1. Bringen die eigenen Versuche etwas, wären zwei weitere Seeds dran. Bringen sie nichts, muss das Üben umgebaut werden. Das stimmen wir nach dem Kontrolllauf ab.
+2. Am Arm kommt zuerst die berechnete Bahn dran: Trockenlauf, dann ohne König, dann mit König. In der Simulation fällt der König zu leicht. Ob der Stoß reicht, zeigt nur der Arm.
+3. Das Netz ohne Bahn darf erst an den Arm, wenn es an echten Kamerabildern geprüft ist.
+4. Für Könige abseits von e5 sind Messung und Modell 2 noch nicht geprüft.
+
+## 5. Wo alles liegt
+
+| Was | Wo |
+|---|---|
+| Stand, der am Arm läuft | Branch `main` |
+| Code für freie Felder | Branch [`feature/qk-goal`](https://github.com/marius788/BlackForestLabFluxAction3/tree/feature/qk-goal), Dateien `nexarm-f3a/rl/qk_goal_*.py` |
+| Ausführliche Doku mit allen Zahlen | [`nexarm-f3a/docs/qk_goal.md`](https://github.com/marius788/BlackForestLabFluxAction3/blob/feature/qk-goal/nexarm-f3a/docs/qk_goal.md) in diesem Branch |
+| Trainierte Netze auf dem Server | `/data/keckmarius/queens_kiss/nexarm-f3a/outputs/rl/`, darin `qk_goal_no_track` (nach dem Üben), `qk_goal_no_track_bc` (nur Demos), `qk_goal` (Netz auf der Bahn) |
+| Protokolle der Jobs | `/data/keckmarius/queens_kiss/logs/` |
+| Einrichtung am eigenen Rechner | [README](README.md#installation) |
+
+## 6. Bitte beachten
+
+- **`sync_to_sztu.sh` nicht von `main` aus starten.** Das Skript überschreibt die Projektdateien auf dem Server. Der Code für freie Felder liegt nur in `feature/qk-goal` und würde dort danach nicht mehr laufen.
+- Von unseren Läufen belegt immer nur einer eine GPU.
+- Am Arm immer zuerst mit `-DryRun` starten und nie unbeaufsichtigt fahren lassen.
+- Bestehende Modelle, Git-Tags und Startbefehle nicht verändern. Neue Logik kommt möglichst in neue Dateien.
